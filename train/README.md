@@ -48,7 +48,7 @@
 ```
 data/session_N/*.parquet          원본
         │
-        ├─ test/diagnose.py       진단 (임계값 근거 산출, 출력물 없음)
+        ├─ src/vts/diagnose.py   진단 (임계값 근거 산출, 출력물 없음)
         │
         ▼  src/vts/preprocess.py
 data/clean/session_N/*_clean.parquet     정제 + 품질 플래그
@@ -64,7 +64,7 @@ data/grid/session_N/*_grid.parquet       10초 격자 + ENU 좌표 + 속도벡�
 
 ```bash
 # 진단 — 임계값을 다시 정할 때 근거 재산출
-python test/diagnose.py --data-dir ./data --memory 64GB --out reports/diagnose.json
+python -m vts.diagnose --memory 64GB --out reports/diagnose.json
 
 # 정제 (전 세션 / 특정 세션 / 저장 없이 통계만)
 python -m vts.preprocess
@@ -93,7 +93,7 @@ python -m vts.normalize --grid 15 --dry-run
 
 ## 4. 임계값과 근거
 
-근거 수치는 전 세션 272,821,126행 전수 집계 결과입니다 (`test/diagnose.py` + 검증 쿼리).
+근거 수치는 전 세션 272,821,126행 전수 집계 결과입니다 (`src/vts/diagnose.py` + 검증 쿼리).
 
 ### 4.1 좌표 유효성 — `LAT/LON_MIN/MAX`
 
@@ -324,11 +324,6 @@ COG 결측 0   valid=false 0
 ---
 
 ## 7. 알려진 이슈
-
-- **`test/diagnose.py` 경로 버그** — `DATA_DIR`이 `parents[2]`를 쓰는데, 파일이 `src/vts/`에서
-  `test/`로 옮겨지면서 한 단계 위(`~/projects/data`)를 가리킵니다. 존재하지 않는 경로입니다.
-  `--data-dir` 를 명시하면 정상 동작합니다. 독스트링의 `python -m vts.diagnose` 역시
-  현재 위치에서는 실행되지 않습니다.
 
 - **session_1의 타임스탬프가 소수점 초입니다** — 보고 간격이 3.003초, 3.002초 등으로
   들쭉날쭉해 `dt % 3 == 0` 비율이 0.01%입니다(다른 세션은 90% 이상).

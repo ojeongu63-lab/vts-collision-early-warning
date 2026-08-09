@@ -4,7 +4,7 @@
     python -m vts.diagnose                    # data/ 아래 전 세션
     python -m vts.diagnose session_12         # 특정 세션
     python -m vts.diagnose --sample 5         # 선박 1/5만 (대용량 세션용)
-    python -m vts.diagnose --out reports/     # 결과 CSV 저장
+    python -m vts.diagnose --out reports/diagnose.json   # 결과 JSON 저장
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import duckdb
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+ROOT = Path(__file__).resolve().parents[2]
 
 # 관제 중심 (부산항) — 거리별 수신률 계산 기준
 CENTER_LAT, CENTER_LON = 35.05, 129.05
@@ -249,7 +249,7 @@ def main() -> int:
     ap.add_argument("sessions", nargs="*", help="세션 이름 (미지정 시 전체)")
     ap.add_argument("--sample", type=int, default=None, help="선박 1/N 샘플링")
     ap.add_argument("--memory", default="8GB")
-    ap.add_argument("--data-dir", default=str(DATA_DIR))
+    ap.add_argument("--data-dir", default=str(ROOT / "data"))
     ap.add_argument("--out", default=None, help="JSON 저장 경로")
     a = ap.parse_args()
 
