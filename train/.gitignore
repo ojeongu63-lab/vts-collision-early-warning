@@ -14,3 +14,6 @@ wheels/
 
 # Data (large parquet files, not versioned)
 data/
+
+# 진단/판정 리포트 (data/ 와 함께 재생성되는 산출물)
+reports/

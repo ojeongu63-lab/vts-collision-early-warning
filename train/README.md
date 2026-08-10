@@ -89,7 +89,7 @@ python -m vts.normalize --grid 15 --dry-run
 
 # 중복 트랙 제거 — 판정만 보려면 --report-only
 python -m vts.dedup --report-only
-python -m vts.dedup
+python -m vts.dedup --report reports/dedup.json
 
 # 페어링 -> 세션화 -> 라벨 -> 학습셋
 python -m vts.pairing session_9 --radius 8
@@ -543,6 +543,13 @@ session_3은 이동 선박(SOG > 1kt)이 없어 페어가 생성되지 않으며
   **여러 세션의 데이터를 합쳐 `sid` 로 그룹화하면 무관한 조우가 조용히 병합됩니다.**
   train/val 분할을 sid 기준으로 할 때 누수가 생길 수 있으니, 세션명을 접두어로 붙여
   쓰는 편이 안전합니다.
+
+- **`reports/dedup.json` 은 재실행으로 복원되지 않습니다** — `dedup.py` 는 `data/grid` 를
+  정제본으로 **제자리 교체**하므로, 이미 정제된 grid에 `--report-only` 를 다시 걸면
+  "중복 없음"이 나옵니다(session_11 실측 확인). 어떤 SHIP_CODE가 어디에 병합됐는지는
+  이 JSON에만 남으며, 복원하려면 `normalize` 부터 다시 돌려야 합니다.
+  `reports/` 는 `.gitignore` 대상이므로 이력이 필요하면 별도로 보관하세요.
+  현재 기록: 15개 세션에서 15척 제거 (session_11/12/13/14/15).
 
 - **모델 학습 미구현** — 학습셋 생성까지가 현재 범위입니다.
   `pyproject.toml`에 torch/torchvision(cu121)이 선언되어 있으나 학습 코드는 아직 없습니다.
