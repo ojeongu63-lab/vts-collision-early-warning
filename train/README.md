@@ -56,8 +56,17 @@ data/clean/session_N/*_clean.parquet     정제 + 품질 플래그
         ▼  src/vts/normalize.py
 data/grid/session_N/*_grid.parquet       10초 격자 + ENU 좌표 + 속도벡터
         │
-        ▼  (미구현)
-페어/조우 탐지
+        ▼  src/vts/dedup.py                (grid 를 정제본으로 교체)
+data/grid/  중복 SHIP_CODE 제거          + reports/dedup.json
+        │
+        ▼  src/vts/pairing.py
+data/pairs/session_N/*.parquet           반경 내 선박쌍 + CPA/TCPA + 조우유형
+        │
+        ▼  src/vts/sessionize.py
+data/sessions/session_N/                 조우 세션 (_frames / _sessions)
+        │
+        ▼  src/vts/label.py
+data/labels/session_N/*_labels.parquet   등급 + 구간최대 라벨 + CV 베이스라인
 ```
 
 ### 실행
@@ -74,6 +83,15 @@ python -m vts.preprocess --dry-run
 # 정규화
 python -m vts.normalize --threads 24 --memory 64GB
 python -m vts.normalize --grid 15 --dry-run
+
+# 중복 트랙 제거 — 판정만 보려면 --report-only
+python -m vts.dedup --report-only
+python -m vts.dedup
+
+# 페어링 -> 세션화 -> 라벨
+python -m vts.pairing session_9 --radius 8
+python -m vts.sessionize session_9 --radius 6 --gap 180 --min-dur 120
+python -m vts.label session_9 --horizons 3 5 10 15
 ```
 
 모든 임계값은 CLI 인자로 노출되어 있어 코드 수정 없이 재실험할 수 있습니다.
@@ -234,6 +252,91 @@ SOG 상한과 같은 근거(정상 항해 속도의 물리적 상한)를 씁니�
 부산항 기준점. 위경도를 ENU 직교좌표(m)로 바꿀 때만 씁니다.
 관제구역 규모(수십 km)에서는 지구 곡률을 무시해도 되므로 단순 스케일 변환을 씁니다.
 
+### 4.10 상대속도 하한 — `REL_SPEED_MIN = 1.0` (m/s)
+
+**조우 탐지 단계에서 가장 중요한 임계값입니다.** 이 값 미만이면 CPA/TCPA를 계산하지 않고
+현재 시점을 최근접점으로 간주합니다 (`tcpa_min = 0`, `tcpa_valid = false`).
+
+**근거 1 — CPA는 상대운동이 직선일 때만 정의되며, `|v_rel| → 0` 에서 발산합니다.**
+
+TCPA는 `-(Δr · Δv) / |Δv|²` 로 구하므로 분모가 0으로 가면 값이 무한대로 튑니다.
+상대속도가 사실상 0인 두 선박에 대해 "몇 분 뒤 최근접"이라는 값은 물리적 의미가 없습니다.
+
+**근거 2 — COG 1도 양자화가 만드는 상대속도 오차가 하한을 정합니다.**
+
+4.5에서 확인했듯 COG의 실효 분해능은 **1.0도**입니다. 따라서 각 선박의 침로에는
+최대 ±0.5도의 양자화 오차가 있고, 이것이 속도벡터의 수직 성분 오차로 나타납니다.
+두 선박의 오차가 최악으로 겹치면 상대속도 벡터의 오차는
+
+```
+δv ≈ (v_a + v_b) · sin(0.5°) ≈ 0.087 m/s
+```
+
+`sin(0.5°) = 0.008727` 이고, 두 선박의 합산 속력을 약 10 m/s(≈19.4kt, 각 10kt 내외)로
+잡은 값입니다.
+
+신호대잡음비 **SNR ≥ 10** 을 요구하면
+
+```
+|v_rel| ≥ 10 × 0.087 = 0.87 m/s
+```
+
+여유를 두어 **1.0 m/s** (≈1.94kt)를 채택했습니다. 코드 주석의 "약 2kt 이하면
+상대운동 무의미"가 이 값입니다.
+
+**검증** — 4개 세션(session_2/6/9/12) 모두에서 임계값을 쓸어가며 DCPA p90의 변동폭을
+관측한 결과:
+
+| 임계 구간 | DCPA p90 변동폭 | 해석 |
+|---|---|---|
+| 0.5 ~ 0.87 m/s | **최대 (0.68 ~ 1.54nm)** | 양자화 잡음이 CPA를 지배하는 구간 |
+| 1.0 m/s 이상 | 단조 감소 | 신호가 잡음을 넘어선 구간 |
+
+변동폭이 최대가 되는 지점이 이론적 전이점(0.87 m/s)과 일치합니다.
+즉 이 하한은 임의로 고른 값이 아니라, 양자화 잡음이 신호를 압도하기 시작하는
+경계를 이론과 실측 양쪽에서 확인한 값입니다.
+
+**영향 범위** — 현재 페어 데이터 62,456,168행 기준:
+
+| 조건 | 행 | 비율 |
+|---|---:|---:|
+| `rel_speed < 0.5` | 3,055,145 | 4.89% |
+| `rel_speed < 0.87` | 5,135,614 | 8.22% |
+| `rel_speed < 1.0` | 5,887,820 | 9.43% |
+
+> **주의** — `data/pairs` 는 `REL_SPEED_MIN = 0.5` 로 생성된 상태입니다
+> (`tcpa_valid=false` 행의 `rel_speed` 최댓값이 정확히 0.4999989).
+> 현재 코드(1.0)로 재생성하면 **2,832,675행(4.54%p)** 의 `tcpa_valid` 가
+> `true → false` 로 바뀌고, `data/sessions` 와 `data/labels` 도 함께 갱신해야 합니다.
+
+### 4.11 조우 탐지 기타 임계값
+
+아래는 각 모듈에 기재된 근거를 정리한 것입니다.
+
+| 임계값 | 모듈 | 값 | 근거 |
+|---|---|---|---|
+| `RADIUS_NM` | pairing | 8.0 nm | H≤15분 대응. 접근속도 25kt × 15분 = 6.25nm + 여유 |
+| `TCPA_CLIP_MIN` | pairing | 30.0 분 | 평행침로에서 발산하는 값 차단 (실측 124분 사례) |
+| `SOG_MOVING` | pairing | 1.0 kt | 정박·표류 선박을 페어 후보에서 제외 |
+| `SESSION_RADIUS_NM` | sessionize | 6.0 nm | 페어링 반경(8nm)보다 좁게 두어 완충지대 확보. 6nm 진입 이전 데이터가 이미 있어 입력 시퀀스가 잘리지 않음 |
+| `GAP_SEC` | sessionize | 180 초 | 조건 미충족이 이보다 길면 다른 조우로 분리 |
+| `MIN_DUR_SEC` | sessionize | 120 초 | 이보다 짧은 세션은 폐기 |
+| `MIN_RATIO` | dedup | 0.90 | 실측(session_12) overlap_ratio 가 1.0 아니면 0.007 이하로 갈려 임계 민감도가 없음 |
+| `MIN_FRAMES` | dedup | 360 | 10초 격자 기준 1시간 |
+| `SMOOTH_SEC` | label | ±15 초 | 등급 평활. 단발 스파이크 제거 |
+
+**위험 등급 임계값** (label) — DCPA / TCPA 동시 조건:
+
+| 등급 | DCPA | TCPA |
+|---|---|---|
+| Emergency (3) | ≤ 0.2 nm | ≤ 5 분 |
+| Alarm (2) | ≤ 0.3 nm | ≤ 10 분 |
+| Warning (1) | ≤ 0.5 nm | ≤ 15 분 |
+
+라벨은 `[t, t+H]` 구간의 **최대 등급**이며 H = 3/5/10/15분입니다.
+윈도우는 반드시 시간 기준(`RANGE`)입니다 — 프레임 간격이 균일하지 않아
+인덱스 기준(`ROWS`)을 쓰면 지평이 틀어집니다.
+
 ---
 
 ## 5. 출력 스키마
@@ -278,6 +381,56 @@ SOG 상한과 같은 근거(정상 항해 속도의 물리적 상한)를 씁니�
 
 기본 실행은 보간 불가 격자행을 아예 내보내지 않습니다.
 `--keep-invalid` 를 주면 `valid=false` 로 남깁니다.
+
+### `data/pairs/session_N/session_N_YYYYMMDD.parquet`
+
+격자 시각마다 반경 8nm 이내의 모든 선박쌍. **무방향 1행**으로 저장하며
+(`ship_a < ship_b`, 사전순), 방위·헤딩·조우유형만 양방향 컬럼(`_ab` / `_ba`)을 둡니다.
+학습 시 2행으로 펼치면 됩니다. 이 단계는 조우 '판정'을 하지 않고 후보와 지표만 남깁니다.
+
+| 컬럼 | 타입 | 설명 |
+|---|---|---|
+| `t` | TIMESTAMP(s) | 격자 시각 |
+| `ship_a`, `ship_b` | VARCHAR | 선박쌍 (사전순) |
+| `rng_nm` | FLOAT32 | 현재 거리(nm) |
+| `dcpa_nm` | FLOAT32 | 최근접 거리(nm). 최근접점을 지났으면 현재 거리 |
+| `tcpa_min` | FLOAT32 | 최근접까지 시간(분), 30분 상한 클립 |
+| `tcpa_raw` | FLOAT32 | 클립 전 원값 |
+| `range_rate` | FLOAT32 | 거리 변화율(m/s). 음수면 접근 |
+| `rel_speed` | FLOAT32 | 상대속도 크기(m/s) |
+| `tcpa_valid` | BOOLEAN | `rel_speed >= REL_SPEED_MIN` 여부 (4.10) |
+| `brg_rel_ab`, `hdg_rel_ab` | FLOAT32 | a 기준 상대방위·상대헤딩(도) |
+| `brg_rel_ba`, `hdg_rel_ba` | FLOAT32 | b 기준 |
+| `bsec_ab`, `hsec_ab`, `ecm_ab` | INT8 | a 기준 방위섹터(1-8)·헤딩섹터(1-7)·조우유형 |
+| `bsec_ba`, `hsec_ba`, `ecm_ba` | INT8 | b 기준 |
+| `interp_a`, `interp_b` | BOOLEAN | 각 선박의 해당 프레임이 보간값인지 |
+| `gap_max` | INT16 | 두 선박의 실측점 간격 중 최댓값(초) |
+
+조우유형(ECM-I, Tam & Bucknall 2010)은 `NA / SF / OT / CR / HO / AM` 6종이며,
+상대방위 8구간 × 상대헤딩 7구간 룩업 테이블로 판정합니다.
+
+### `data/sessions/session_N/`
+
+- `session_N_frames.parquet` — 페어 프레임에 `sid` 컬럼을 붙인 것
+- `session_N_sessions.parquet` — 세션 1행 요약
+
+세션은 **거리 조건만으로** 묶습니다(관대 방식). 접근·이격은 프레임 컬럼으로 남으므로
+"멀어지다 다시 접근"하는 패턴이 한 세션 안에 온전히 보존됩니다.
+
+세션 요약 주요 컬럼: `sid`, `t_start`, `t_end`, `dur_min`, `n_frames`,
+`min_rng_nm`, `min_dcpa_nm`, `min_dcpa_appr`(접근 중일 때만의 최소 DCPA),
+`frac_appr`, `frac_interp`, `gap_max`, `ecm_ab_mode`, `ecm_ba_mode`.
+
+### `data/labels/session_N/session_N_labels.parquet`
+
+| 컬럼 | 설명 |
+|---|---|
+| `g` | 현재 시점 등급 (0 평시 / 1 Warning / 2 Alarm / 3 Emergency), ±15초 평활 |
+| `y_h3`, `y_h5`, `y_h10`, `y_h15` | `[t, t+H분]` 구간 **최대 등급** = 학습 타깃 |
+| `cv_h3` … `cv_h15` | 등속직진(CV) 가정에서 결정론적으로 계산한 베이스라인 |
+| `hist_sec`, `future_sec` | 세션 내에서 이 프레임의 과거·미래 길이(초) |
+
+`future_sec >= H×60` 인 행만 해당 지평의 학습에 쓸 수 있습니다(미래가 잘린 행 제외).
 
 ---
 
@@ -337,8 +490,15 @@ COG 결측 0   valid=false 0
 - **`src/vts/__init__.py`가 스텁입니다** — `pyproject.toml`의 `[project.scripts]`에서
   `vts = "vts:main"`이 이 스텁(`print("Hello from vts!")`)으로 연결되어 있습니다.
 
-- **페어/조우 탐지 미구현** — 정규화까지가 현재 범위입니다.
-  `pyproject.toml`에 torch/torchvision(cu121)이 선언되어 있으나 관련 코드는 아직 없습니다.
+- **`data/pairs` 이하가 코드보다 오래됐습니다** — `REL_SPEED_MIN = 0.5` 로 생성된 상태이고
+  코드는 1.0 입니다(4.10 참조). `pairing → sessionize → label` 재실행이 필요합니다.
+
+- **조우 탐지는 4개 세션만 처리됐습니다** — `data/pairs`, `data/sessions`, `data/labels`
+  모두 session_2/6/9/12 뿐입니다. 나머지 11개 세션은 `data/grid` 까지만 생성돼 있습니다.
+
+- **모델 학습 미구현** — 라벨 생성까지가 현재 범위입니다.
+  `pyproject.toml`에 torch/torchvision(cu121)이 선언되어 있으나 학습 코드는 아직 없습니다.
+  `label.py` 가 생성하는 CV(등속직진) 베이스라인을 이겨야 모델의 존재 가치가 있습니다.
 
 ---
 
@@ -348,7 +508,9 @@ COG 결측 0   valid=false 0
 uv sync
 ```
 
-Python >= 3.11. 주요 의존성: duckdb, polars, pandas, numpy, matplotlib, torch(cu121), jupyter.
+Python >= 3.11. 주요 의존성: duckdb, polars, pandas, numpy, scipy, pyarrow,
+matplotlib, torch(cu121), jupyter.
 
-전처리/정규화는 **DuckDB(CPU)** 로만 동작합니다. GPU는 사용하지 않으며,
-전 세션 정규화가 24코어 기준 수십 초 규모라 GPU 이식의 실익이 없습니다.
+전처리·정규화·세션화·라벨은 **DuckDB(CPU)** 로, 페어링은 **scipy cKDTree + numpy(CPU)** 로
+동작합니다. 현재 GPU를 쓰는 단계는 없습니다 — 전 세션 정규화가 24코어 기준 수십 초 규모라
+GPU 이식의 실익이 없습니다. GPU는 후속 모델 학습 단계에서 사용할 예정입니다.
