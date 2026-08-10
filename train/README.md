@@ -67,6 +67,9 @@ data/sessions/session_N/                 조우 세션 (_frames / _sessions)
         │
         ▼  src/vts/label.py
 data/labels/session_N/*_labels.parquet   등급 + 구간최대 라벨 + CV 베이스라인
+        │
+        ▼  src/vts/dataset.py
+data/dataset/session_N/                  시퀀스 memmap (X/S/Y/CV/meta) + spec.json
 ```
 
 ### 실행
@@ -88,10 +91,11 @@ python -m vts.normalize --grid 15 --dry-run
 python -m vts.dedup --report-only
 python -m vts.dedup
 
-# 페어링 -> 세션화 -> 라벨
+# 페어링 -> 세션화 -> 라벨 -> 학습셋
 python -m vts.pairing session_9 --radius 8
 python -m vts.sessionize session_9 --radius 6 --gap 180 --min-dur 120
 python -m vts.label session_9 --horizons 3 5 10 15
+python -m vts.dataset session_9 --k 10 --stride 60
 ```
 
 모든 임계값은 CLI 인자로 노출되어 있어 코드 수정 없이 재실험할 수 있습니다.
@@ -296,18 +300,11 @@ TCPA는 `-(Δr · Δv) / |Δv|²` 로 구하므로 분모가 0으로 가면 값�
 즉 이 하한은 임의로 고른 값이 아니라, 양자화 잡음이 신호를 압도하기 시작하는
 경계를 이론과 실측 양쪽에서 확인한 값입니다.
 
-**영향 범위** — 현재 페어 데이터 62,456,168행 기준:
+**영향 범위** — 임계값을 0.5에서 1.0으로 올렸을 때 `tcpa_valid=false` 가 되는 비율은
+약 4.89% → 9.43% 로, **4.54%p 증가**했습니다(당시 62,456,168행 기준 2,832,675행).
 
-| 조건 | 행 | 비율 |
-|---|---:|---:|
-| `rel_speed < 0.5` | 3,055,145 | 4.89% |
-| `rel_speed < 0.87` | 5,135,614 | 8.22% |
-| `rel_speed < 1.0` | 5,887,820 | 9.43% |
-
-> **주의** — `data/pairs` 는 `REL_SPEED_MIN = 0.5` 로 생성된 상태입니다
-> (`tcpa_valid=false` 행의 `rel_speed` 최댓값이 정확히 0.4999989).
-> 현재 코드(1.0)로 재생성하면 **2,832,675행(4.54%p)** 의 `tcpa_valid` 가
-> `true → false` 로 바뀌고, `data/sessions` 와 `data/labels` 도 함께 갱신해야 합니다.
+`data/pairs` 는 현재 `REL_SPEED_MIN = 1.0` 으로 재생성되어 코드와 일치합니다
+(`tcpa_valid=false` 행의 `rel_speed` 최댓값과 `true` 행의 최솟값이 모두 정확히 1.0).
 
 ### 4.11 조우 탐지 기타 임계값
 
@@ -324,6 +321,9 @@ TCPA는 `-(Δr · Δv) / |Δv|²` 로 구하므로 분모가 0으로 가면 값�
 | `MIN_RATIO` | dedup | 0.90 | 실측(session_12) overlap_ratio 가 1.0 아니면 0.007 이하로 갈려 임계 민감도가 없음 |
 | `MIN_FRAMES` | dedup | 360 | 10초 격자 기준 1시간 |
 | `SMOOTH_SEC` | label | ±15 초 | 등급 평활. 단발 스파이크 제거 |
+| `K_MIN` | dataset | 10 분 | 입력 시퀀스 길이 (10초 격자 기준 60스텝) |
+| `STRIDE_SEC` | dataset | 60 초 | 기준시각 간격. 10초로 뽑으면 인접 샘플이 59/60 중복 |
+| `MIN_FILL` | dataset | 0.8 | 윈도우 내 실제 프레임 비율 하한. 미만이면 폐기 |
 
 **위험 등급 임계값** (label) — DCPA / TCPA 동시 조건:
 
@@ -432,6 +432,33 @@ TCPA는 `-(Δr · Δv) / |Δv|²` 로 구하므로 분모가 0으로 가면 값�
 
 `future_sec >= H×60` 인 행만 해당 지평의 학습에 쓸 수 있습니다(미래가 잘린 행 제외).
 
+### `data/dataset/session_N/`
+
+각 기준시각 `t` 마다 `[t-k, t]` 구간을 입력 시퀀스로 잘라낸 memmap입니다.
+**`t` 이후 정보는 라벨에만 쓰이고 입력에는 들어가지 않습니다.**
+
+| 파일 | 형상 | 타입 | 설명 |
+|---|---|---|---|
+| `X.npy` | (N, T, F) | float16 | 시퀀스 피처. T=60(10분), F=18 |
+| `S.npy` | (N, S) | float32 | 정적 피처. S=12 |
+| `Y.npy` | (N, H) | int8 | 라벨. H=4 (3/5/10/15분) |
+| `CV.npy` | (N, H) | int8 | CV 베이스라인 |
+| `meta.parquet` | (N,) | | `sid`, `ship_own`, `ship_tgt`, `ep`, `dir` |
+| `spec.json` | | | 피처명·설정 (`data/dataset/` 루트에 1개) |
+
+무방향 저장(`ship_a < ship_b`)을 **자선/타선 순서쌍 2행으로 펼칩니다.**
+DCPA/TCPA는 대칭이지만 방위·헤딩·조우유형은 비대칭이라, 같은 조우라도
+두 선박이 보는 상황이 다르기 때문입니다. `meta.dir` 이 0이면 자선=`ship_a`, 1이면 반대입니다.
+
+시퀀스 피처 18개 — `rng_nm`, `dcpa_nm`, `tcpa_min`, `range_rate`, `rel_speed`,
+`brg_sin/cos`, `hdg_sin/cos`, `sog_own`, `sog_tgt`, `cog_own_sin/cos`,
+`interp_own`, `interp_tgt`, `gap_max`, `tcpa_valid`, `present`
+
+각도는 전부 sin/cos 쌍으로 분해해 넣습니다(wrap 문제 회피).
+`present` 는 결측 격자 마스크로, 윈도우 내 평균이 `MIN_FILL` 미만이면 샘플을 폐기합니다.
+
+정적 피처 12개 — `ecm_*` 원핫 6개, `bsec`(÷8), `hsec`(÷7), `cv_h3/5/10/15`
+
 ---
 
 ## 6. 처리 결과
@@ -474,6 +501,25 @@ COG 결측 0   valid=false 0
 | session_14 | 55,910 | 89.1% | 36.0% | 3,133 |
 | session_15 | 2,231,541 | 87.5% | 30.9% | 25,152 |
 
+### 조우 탐지 (15개 세션 페어링 / 14개 세션 세션화 이후)
+
+```
+페어      70,480,072행   (data/pairs,    2.6GB, R=8nm)
+프레임    48,228,670행   (data/sessions, 1.6GB, R=6nm)
+조우세션     471,370개   지속시간 중앙 11.3분
+             최소 DCPA(접근 중)  <=0.5nm 173,660  /  <=0.2nm 132,183
+라벨      48,228,670행   (data/labels,  1.6GB)
+학습샘플   5,172,134개   (data/dataset,  11GB)
+             T=60스텝(k=10분)  stride=60초  H=3/5/10/15분  min_fill=0.8
+             시퀀스 피처 18 / 정적 피처 12
+```
+
+라벨 분포: 현재등급 > 0 이 **4.93%**, H=15분 라벨 > 0 이 **13.61%**.
+**CV 베이스라인 일치율은 88.14%** 로, 모델은 이 값을 넘어야 의미가 있습니다.
+
+session_3은 이동 선박(SOG > 1kt)이 없어 페어가 생성되지 않으며,
+따라서 세션화 이후 단계에서 빠집니다(14개 세션).
+
 ---
 
 ## 7. 알려진 이슈
@@ -490,15 +536,18 @@ COG 결측 0   valid=false 0
 - **`src/vts/__init__.py`가 스텁입니다** — `pyproject.toml`의 `[project.scripts]`에서
   `vts = "vts:main"`이 이 스텁(`print("Hello from vts!")`)으로 연결되어 있습니다.
 
-- **`data/pairs` 이하가 코드보다 오래됐습니다** — `REL_SPEED_MIN = 0.5` 로 생성된 상태이고
-  코드는 1.0 입니다(4.10 참조). `pairing → sessionize → label` 재실행이 필요합니다.
+- **`sid` 는 VTS 세션 안에서만 고유합니다** — `sid = ship_a|ship_b|k` 인데 `k` 는 해당
+  VTS 세션 내부의 분리 카운터입니다. 서로 다른 VTS 세션에서 같은 문자열이 재사용되며,
+  실측상 세션별 고유 sid 합계 471,370개 중 **61,581개가 전역에서 충돌**합니다
+  (전역 고유 409,789개). 각 단계는 세션별로 처리하므로 파이프라인 자체는 정상이지만,
+  **여러 세션의 데이터를 합쳐 `sid` 로 그룹화하면 무관한 조우가 조용히 병합됩니다.**
+  train/val 분할을 sid 기준으로 할 때 누수가 생길 수 있으니, 세션명을 접두어로 붙여
+  쓰는 편이 안전합니다.
 
-- **조우 탐지는 4개 세션만 처리됐습니다** — `data/pairs`, `data/sessions`, `data/labels`
-  모두 session_2/6/9/12 뿐입니다. 나머지 11개 세션은 `data/grid` 까지만 생성돼 있습니다.
-
-- **모델 학습 미구현** — 라벨 생성까지가 현재 범위입니다.
+- **모델 학습 미구현** — 학습셋 생성까지가 현재 범위입니다.
   `pyproject.toml`에 torch/torchvision(cu121)이 선언되어 있으나 학습 코드는 아직 없습니다.
-  `label.py` 가 생성하는 CV(등속직진) 베이스라인을 이겨야 모델의 존재 가치가 있습니다.
+  `label.py` 가 생성하는 CV(등속직진) 베이스라인(현재 일치율 88.14%)을 이겨야
+  모델의 존재 가치가 있습니다.
 
 ---
 
