@@ -119,9 +119,16 @@ itp AS (
     FROM w WHERE is_grid
 ),
 
+-- 부동소수점 반올림으로 360.0이 나오는 경우 보정
+fix AS (
+    SELECT * REPLACE (
+        CASE WHEN round(cog, 2) >= 360 THEN 0 ELSE round(cog, 2) END AS cog
+    ) FROM itp
+),
+
 -- 보간 불가 지점에서 런 분리 (연속 추적 구간 식별자)
 brk AS (
-    SELECT *, CASE WHEN NOT ok THEN 1 ELSE 0 END AS b FROM itp
+    SELECT *, CASE WHEN NOT ok THEN 1 ELSE 0 END AS b FROM fix
 ),
 run AS (
     SELECT *, SUM(b) OVER (PARTITION BY SHIP_CODE, seg_id ORDER BY ep
@@ -138,8 +145,8 @@ SELECT
     -- 로컬 ENU 직교좌표 (m). 관제구역 규모에서 곡률 무시 가능
     round((lon - {a.center_lon}) * 111320 * cos(radians({a.center_lat})), 2) AS x,
     round((lat - {a.center_lat}) * 110540, 2)                               AS y,
-    round(sog, 3)                       AS sog,
-    round(cog, 2)                       AS cog,
+    round(sog, 3)   AS sog,
+    cog             AS cog,
     -- 속도벡터 (m/s). 동/북 성분
     round(sog * {KT} * sin(radians(cog)), 4) AS vx,
     round(sog * {KT} * cos(radians(cog)), 4) AS vy,
