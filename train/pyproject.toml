@@ -11,6 +11,8 @@ dependencies = [
     "numpy>=1.24.4",
     "pandas>=2.0.3",
     "polars>=1.8.2",
+    "pyarrow>=25.0.0",
+    "scipy>=1.17.1",
     "torch>=2.5.1",
     "torchvision>=0.20.1",
 ]
