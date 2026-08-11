@@ -7,6 +7,11 @@ t 이후 정보는 라벨에만 쓰이고 입력에는 절대 들어가지 않�
 DCPA/TCPA는 대칭이지만 방위·헤딩·조우유형은 비대칭이므로,
 같은 조우라도 두 선박이 보는 상황이 다릅니다.
 
+TCPA는 클리핑 없는 원본(tcpa_raw)을 씁니다. 세션반경 6nm 와
+REL_SPEED_MIN 1m/s 가 상한을 약 185분으로 이미 물리적으로 제한하므로
+발산하지 않습니다(실측 최대 184분, p999 = 140~146분).
+30분 클리핑은 샘플의 14~17%를 눌러 tcpa_slope_dev 피처를 무력화시킵니다.
+
 출력 (세션별)
     X.npy      (N, T, F) float16   시퀀스
     S.npy      (N, S)    float32   정적 피처
@@ -40,6 +45,8 @@ STRIDE_SEC = 60     # 기준시각 간격. 10초로 뽑으면 인접 샘플이 5
 HORIZONS = [3, 5, 10, 15]
 MIN_FILL = 0.8      # 윈도우 내 실제 프레임 비율 하한
 
+# tcpa_min 이라는 이름은 유지하되 값은 클리핑 전 원본을 담습니다.
+# 이름을 바꾸면 lgbm/tcn/explore/evaluate 가 모두 참조하므로 그대로 둡니다.
 SEQ_FEATS = [
     "rng_nm", "dcpa_nm", "tcpa_min", "range_rate", "rel_speed",
     "brg_sin", "brg_cos", "hdg_sin", "hdg_cos",
@@ -56,7 +63,7 @@ def load_sql(lab: str, grid: str) -> str:
     """라벨에 양쪽 선박 상태(sog/cog)를 붙여 sid/시각 순으로."""
     return f"""
 SELECT l.sid, l.ship_a, l.ship_b, epoch(l.t)::BIGINT AS ep,
-       l.rng_nm, l.dcpa_nm, l.tcpa_min, l.range_rate, l.rel_speed,
+       l.rng_nm, l.dcpa_nm, l.tcpa_raw, l.range_rate, l.rel_speed,
        l.tcpa_valid, l.brg_rel_ab, l.hdg_rel_ab, l.brg_rel_ba, l.hdg_rel_ba,
        l.bsec_ab, l.hsec_ab, l.ecm_ab, l.bsec_ba, l.hsec_ba, l.ecm_ba,
        l.interp_a, l.interp_b, l.gap_max,
@@ -86,7 +93,8 @@ def build_seq(d: pd.DataFrame, own_is_a: bool, T: int) -> np.ndarray:
 
     br, hr, cr = np.radians(brg), np.radians(hdg), np.radians(co)
     cols = {
-        "rng_nm": d["rng_nm"], "dcpa_nm": d["dcpa_nm"], "tcpa_min": d["tcpa_min"],
+        "rng_nm": d["rng_nm"], "dcpa_nm": d["dcpa_nm"],
+        "tcpa_min": d["tcpa_raw"],          # 클리핑 없는 원본
         "range_rate": d["range_rate"], "rel_speed": d["rel_speed"],
         "brg_sin": np.sin(br), "brg_cos": np.cos(br),
         "hdg_sin": np.sin(hr), "hdg_cos": np.cos(hr),
@@ -194,11 +202,15 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
     M.to_parquet(dst / "meta.parquet", index=False)
 
     sec = round(time.time() - t0, 1)
+    ti = SEQ_FEATS.index("tcpa_min")
+    tv = X[:, -1, ti].astype(np.float32)
     dist = {h: np.bincount(Y[:, i], minlength=4) / len(Y) * 100
             for i, h in enumerate(a.horizons)}
     print(f"\n{'=' * 74}\n  {name}   ({sec}s)\n{'=' * 74}")
     print(f"  샘플 {len(X):,}   시퀀스 {X.shape[1]}x{X.shape[2]}   "
           f"{X.nbytes / 1e9:.2f}GB")
+    print(f"  TCPA(원본)  max {tv.max():.0f}분  p99 {np.percentile(tv, 99):.0f}분  "
+          f"30분초과 {100 * (tv > 30).mean():.1f}%")
     for h in a.horizons:
         p = dist[h]
         acc = (Y[:, a.horizons.index(h)] == C[:, a.horizons.index(h)]).mean() * 100
@@ -232,7 +244,7 @@ def main() -> int:
     con.execute("SET preserve_insertion_order=false")
 
     print(f"k={a.k}분({a.k * 60 // GRID_SEC}스텝)  stride={a.stride}초  "
-          f"H={a.horizons}  min_fill={a.min_fill}")
+          f"H={a.horizons}  min_fill={a.min_fill}  TCPA=원본(클리핑 없음)")
 
     tot = 0
     for n in names:
@@ -249,6 +261,7 @@ def main() -> int:
         "stride_sec": a.stride, "horizons": a.horizons, "min_fill": a.min_fill,
         "seq_feats": SEQ_FEATS, "static_feats": STATIC_FEATS,
         "grades": ["평시", "Warning", "Alarm", "Emergency"],
+        "tcpa_source": "tcpa_raw (clipping removed)",
     }, ensure_ascii=False, indent=2))
     print(f"\n{'=' * 74}\n  합계 {tot:,} 샘플\n{'=' * 74}")
     return 0
