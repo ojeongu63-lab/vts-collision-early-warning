@@ -167,6 +167,63 @@ def alarm_rate(meta: pd.DataFrame, y: np.ndarray, p: np.ndarray, lvl: int) -> di
     }
 
 
+def flips(meta: pd.DataFrame, p: np.ndarray) -> dict:
+    """조우당 등급 전환 횟수.
+
+    tau 라벨은 시간이 흐르면 등급이 단조 상승하는 게 정상입니다. 예측이
+    오르내리면 관제사 화면에서 경보가 깜빡여 신뢰를 잃습니다(G1110 2.4).
+    """
+    d = _keyed(meta).assign(p=p).sort_values(KEY + ["ep"])
+    g = d.groupby(KEY, sort=False)["p"]
+    ch = g.diff()
+    n_enc = d.groupby(KEY, sort=False).ngroups
+    return {
+        "조우": n_enc,
+        "전환/조우": float((ch != 0).sum() - n_enc) / max(n_enc, 1),
+        "하강전환%": float(100 * (ch < 0).sum() / max((ch != 0).sum() - n_enc, 1)),
+    }
+
+
+def tau_error(t_true: np.ndarray, t_pred: np.ndarray) -> dict:
+    """진입이 실제로 일어난 프레임에서의 도달시간 오차(분).
+
+    등급으로 자르기 전 원값이라 "몇 분 틀렸나"를 직접 말할 수 있습니다.
+    """
+    m = (t_true >= 0) & (t_pred >= 0)
+    if not m.any():
+        return {}
+    e = np.abs(t_pred[m] - t_true[m])
+    return {"n": int(m.sum()), "MAE": float(e.mean()),
+            "중앙": float(np.median(e)), "p90": float(np.percentile(e, 90))}
+
+
+def warn_lead(meta: pd.DataFrame, p: np.ndarray, gap_sec: int = 180) -> dict:
+    """Warning 선행률 — Alarm 이전에 Warning 이 떴는가.
+
+    G1110 상 Warning 의 존재 이유가 "즉각 개입 전에 주의를 환기"하는 것이라,
+    Warning 없이 Alarm 이 튀어나오면 그 등급 체계는 제 역할을 못 한 것입니다.
+    """
+    d = _keyed(meta).assign(p=p).sort_values(KEY + ["ep"])
+    lead, direct = [], 0
+    for _, g in d.groupby(KEY, sort=False):
+        al = g.index[g.p >= 2]
+        if len(al) == 0:
+            continue
+        t_al = g.loc[al[0], "ep"]
+        wn = g[(g.p == 1) & (g.ep < t_al)]
+        if len(wn) == 0:
+            direct += 1
+        else:
+            lead.append((t_al - wn.ep.min()) / 60.0)
+    tot = len(lead) + direct
+    if tot == 0:
+        return {}
+    return {"Alarm조우": tot, "선행률": len(lead) / tot,
+            "직행%": 100 * direct / tot,
+            "선행중앙(분)": float(np.median(lead)) if lead else 0.0,
+            "선행p90(분)": float(np.percentile(lead, 90)) if lead else 0.0}
+
+
 def lead_time(meta: pd.DataFrame, y_near: np.ndarray, p_far: np.ndarray,
               lvl: int) -> dict:
     """조기경보시간.
@@ -200,8 +257,8 @@ def lead_time(meta: pd.DataFrame, y_near: np.ndarray, p_far: np.ndarray,
 
 # ---- 실행 ------------------------------------------------------------------
 
-def load(ds: Path, names: list[str], pred: Path, hi: int):
-    Y, P, C, S, X, M = [], [], [], [], [], []
+def load(ds: Path, names: list[str], pred: Path, hi: int, label: str = "y"):
+    Y, P, C, S, X, M, T = [], [], [], [], [], [], []
     for n in names:
         d = ds / n
         f = pred / f"{n}.npy"
@@ -211,8 +268,16 @@ def load(ds: Path, names: list[str], pred: Path, hi: int):
         p = np.load(f)
         if p.ndim == 3:                       # 확률이면 argmax
             p = p.argmax(-1)
-        Y.append(np.load(d / "Y.npy")[:, hi]); P.append(p[:, hi] if p.ndim > 1 else p)
-        C.append(np.load(d / "CV.npy")[:, hi])
+        if label == "ytau":
+            # YTAU/TAU 는 (N,2) = [실측, 등속직진 CV]. 지평 개념이 없습니다
+            yc = np.load(d / "YTAU.npy")
+            Y.append(yc[:, 0]); C.append(yc[:, 1])
+            T.append(np.load(d / "TAU.npy"))
+        else:
+            Y.append(np.load(d / "Y.npy")[:, hi])
+            C.append(np.load(d / "CV.npy")[:, hi])
+            T.append(np.full((len(Y[-1]), 2), -1.0, dtype=np.float32))
+        P.append(p[:, hi] if p.ndim > 1 and p.shape[1] > 1 else p.ravel())
         S.append(np.load(d / "S.npy")); X.append(np.load(d / "X.npy", mmap_mode="r"))
         m = pd.read_parquet(d / "meta.parquet"); m["session"] = n
         M.append(m)
@@ -220,7 +285,7 @@ def load(ds: Path, names: list[str], pred: Path, hi: int):
         return None
     return (np.concatenate(Y), np.concatenate(P), np.concatenate(C),
             np.concatenate(S), np.concatenate([np.asarray(x) for x in X]),
-            pd.concat(M, ignore_index=True))
+            pd.concat(M, ignore_index=True), np.concatenate(T))
 
 
 def main() -> int:
@@ -229,26 +294,29 @@ def main() -> int:
     ap.add_argument("--pred", required=True, help="<pred>/<session>.npy")
     ap.add_argument("--sessions", nargs="+", required=True)
     ap.add_argument("--horizon", type=int, default=10)
+    ap.add_argument("--label", choices=["y", "ytau"], default="y",
+                    help="y 구간최대(지평별) / ytau 도달시간")
     ap.add_argument("--alert-level", type=int, default=2,
                     help="경보로 간주할 등급 하한 (2=Alarm)")
     a = ap.parse_args()
 
     ds = Path(a.data_dir) / "dataset"
     spec = json.loads((ds / "spec.json").read_text())
-    if a.horizon not in spec["horizons"]:
+    if a.label == "y" and a.horizon not in spec["horizons"]:
         print(f"[error] H={a.horizon} 없음. {spec['horizons']}", file=sys.stderr)
         return 1
-    hi = spec["horizons"].index(a.horizon)
+    hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
 
-    r = load(ds, a.sessions, Path(a.pred), hi)
+    r = load(ds, a.sessions, Path(a.pred), hi, a.label)
     if r is None:
         print("[error] 데이터 없음", file=sys.stderr)
         return 1
-    y, p, cv, S, X, M = r
+    y, p, cv, S, X, M, T = r
     st = strata(X, S, spec)
     W = 74
 
-    print(f"\n{'=' * W}\n  H={a.horizon}분   샘플 {len(y):,}   "
+    tag = f"H={a.horizon}분" if a.label == "y" else "tau (도달시간)"
+    print(f"\n{'=' * W}\n  {tag}   샘플 {len(y):,}   "
           f"세션 {', '.join(a.sessions)}\n{'=' * W}")
 
     print("\n[1] 전체")
@@ -291,16 +359,46 @@ def main() -> int:
               f"이벤트정밀도 {ar['precision']:.3f}  "
               f"(실제 {ar['true_events']:,} / 예측 {ar['pred_events']:,})")
 
-    print(f"\n[9] 조기경보시간  (H={spec['horizons'][0]}분 라벨을 도달시점 대용)")
-    y_near = np.concatenate([np.load(ds / n / "Y.npy")[:, 0] for n in a.sessions])
-    lt = lead_time(M, y_near, p, a.alert_level)
-    if lt:
-        print("  " + "  ".join(f"{k} {v}" for k, v in lt.items()))
+    print("\n[9] 조기경보시간")
+    if a.label == "ytau":
+        # tau 자체가 도달시간이라 대용값이 필요 없습니다
+        te = tau_error(T[:, 0], T[:, 1])
+        if te:
+            print(f"  CV  tau 오차  n {te['n']:,}  MAE {te['MAE']:.2f}분  "
+                  f"중앙 {te['중앙']:.2f}분  p90 {te['p90']:.2f}분")
+        print("  (모델 tau 오차는 회귀 출력이 필요 — 등급 예측만으로는 산출 불가)")
+    else:
+        y_near = np.concatenate([np.load(ds / n / "Y.npy")[:, 0] for n in a.sessions])
+        lt = lead_time(M, y_near, p, a.alert_level)
+        if lt:
+            print("  " + "  ".join(f"{k} {v}" for k, v in lt.items()))
 
-    print("\n[10] 세션별")
+    print("\n[10] Warning 선행률  <- G1110 상 Warning 의 존재 이유")
+    for lab, pr in (("모델", p), ("CV", cv)):
+        wl = warn_lead(M, pr)
+        if wl:
+            print(f"  {lab:<5} Alarm조우 {wl['Alarm조우']:>6,}  "
+                  f"선행률 {wl['선행률']:.3f}  직행 {wl['직행%']:5.1f}%  "
+                  f"선행 중앙 {wl['선행중앙(분)']:.1f}분  p90 {wl['선행p90(분)']:.1f}분")
+
+    print("\n[11] 경보 안정성  <- 등급이 오르내리면 화면에서 깜빡임")
+    for lab, pr in (("모델", p), ("CV", cv)):
+        fl = flips(M, pr)
+        print(f"  {lab:<5} 조우 {fl['조우']:>7,}  "
+              f"전환/조우 {fl['전환/조우']:5.2f}회  "
+              f"하강전환 {fl['하강전환%']:5.1f}%")
+
+    print("\n[12] 세션별")
     print(by_group(y, p, cv, M.session.astype("category").cat.codes.to_numpy(),
                    list(M.session.astype("category").cat.categories)
                    ).to_string(index=False))
+
+    print("\n[13] 조우 길이별  <- 짧은 조우는 Warning 이 구조적으로 불가능")
+    dur = M.groupby(KEY[:3] if "session" in M else ["sid", "dir"])["ep"].transform(
+        lambda s: (s.max() - s.min()) / 60.0).to_numpy()
+    bins = np.digitize(dur, [10, 20, 40])
+    print(by_group(y, p, cv, bins,
+                   ["<10분", "10-20", "20-40", "40+"]).to_string(index=False))
     return 0
 
 
