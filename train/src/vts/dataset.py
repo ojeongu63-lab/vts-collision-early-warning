@@ -52,15 +52,41 @@ SEQ_FEATS = [
     "brg_sin", "brg_cos", "hdg_sin", "hdg_cos",
     "sog_own", "sog_tgt", "cog_own_sin", "cog_own_cos",
     "interp_own", "interp_tgt", "gap_max", "tcpa_valid", "present",
+    # SV10 3.3.2 충돌위험도. 물리 공식 산출값이라 cv_h* 와 성격이 같으므로
+    # 학습 시 ablation 으로 기여를 확인해야 합니다(재생성 없이 열 선택으로).
+    "sv10_own", "sv10_tgt",
 ]
 STATIC_FEATS = [
     "ecm_NA", "ecm_SF", "ecm_OT", "ecm_CR", "ecm_HO", "ecm_AM",
     "bsec", "hsec", "cv_h3", "cv_h5", "cv_h10", "cv_h15",
+    # 선박 제원. 라벨 임계에는 넣지 않습니다 — 실측상 Ds 비례 임계는 소형선
+    # 위험을 놓쳐 손실이 7배였습니다. 피처로 두면 모델이 스스로 반영합니다.
+    "loa_own", "loa_tgt", "lb_own", "lb_tgt",
 ]
 
+# 길이는 2~317m 로 두 자릿수 차이가 나고 소형에 쏠려 있어(중앙 51m) 선형
+# 스케일이면 대부분 0 근처에 뭉칩니다. log1p(317)=5.76 이라 6 으로 나눕니다.
+LOA_LOG_SCALE = 6.0
+LB_SCALE = 10.0     # 길이/너비. 예인선 3, 어선 4~5, 컨테이너선 7 → 0.3~0.7
 
-def load_sql(lab: str, grid: str) -> str:
-    """라벨에 양쪽 선박 상태(sog/cog)를 붙여 sid/시각 순으로."""
+
+def load_sql(lab: str, grid: str, risk: str | None, specs: str | None) -> str:
+    """라벨에 양쪽 선박 상태(sog/cog)·위험도·제원을 붙여 sid/시각 순으로.
+
+    risk / specs 는 LEFT JOIN 입니다. 길이를 모르는 선박(v2.1 의 13%)도
+    학습에서 빼지 않고 해당 피처만 0 으로 둡니다 — 제외하면 소형선 위험
+    상황이 통째로 사라집니다.
+    """
+    rsel = ("r.risk_a, r.risk_b" if risk else "NULL::FLOAT AS risk_a, NULL::FLOAT AS risk_b")
+    rjoin = (f"LEFT JOIN read_parquet('{risk}') r ON r.sid = l.sid AND r.t = l.t"
+             if risk else "")
+    ssel = ("sa.loa AS loa_a, sa.beam AS beam_a, sb.loa AS loa_b, sb.beam AS beam_b"
+            if specs else
+            "NULL::DOUBLE AS loa_a, NULL::DOUBLE AS beam_a, "
+            "NULL::DOUBLE AS loa_b, NULL::DOUBLE AS beam_b")
+    sjoin = (f"LEFT JOIN read_parquet('{specs}') sa ON sa.ship_code = l.ship_a\n"
+             f"LEFT JOIN read_parquet('{specs}') sb ON sb.ship_code = l.ship_b"
+             if specs else "")
     return f"""
 SELECT l.sid, l.ship_a, l.ship_b, epoch(l.t)::BIGINT AS ep,
        l.rng_nm, l.dcpa_nm, l.tcpa_raw, l.range_rate, l.rel_speed,
@@ -69,12 +95,17 @@ SELECT l.sid, l.ship_a, l.ship_b, epoch(l.t)::BIGINT AS ep,
        l.interp_a, l.interp_b, l.gap_max,
        l.y_h3, l.y_h5, l.y_h10, l.y_h15,
        l.cv_h3, l.cv_h5, l.cv_h10, l.cv_h15,
+       l.y_tau, l.tau_min,
        l.hist_sec, l.future_sec,
        ga.sog AS sog_a, ga.cog AS cog_a,
-       gb.sog AS sog_b, gb.cog AS cog_b
+       gb.sog AS sog_b, gb.cog AS cog_b,
+       {rsel},
+       {ssel}
 FROM read_parquet('{lab}') l
 JOIN read_parquet('{grid}') ga ON ga.SHIP_CODE = l.ship_a AND ga.t = l.t
 JOIN read_parquet('{grid}') gb ON gb.SHIP_CODE = l.ship_b AND gb.t = l.t
+{rjoin}
+{sjoin}
 ORDER BY l.sid, ep
 """
 
@@ -90,6 +121,8 @@ def build_seq(d: pd.DataFrame, own_is_a: bool, T: int) -> np.ndarray:
     co = d["cog_a"] if own_is_a else d["cog_b"]
     io = d["interp_a"] if own_is_a else d["interp_b"]
     it = d["interp_b"] if own_is_a else d["interp_a"]
+    ro = d["risk_a"] if own_is_a else d["risk_b"]
+    rt = d["risk_b"] if own_is_a else d["risk_a"]
 
     br, hr, cr = np.radians(brg), np.radians(hdg), np.radians(co)
     cols = {
@@ -103,6 +136,9 @@ def build_seq(d: pd.DataFrame, own_is_a: bool, T: int) -> np.ndarray:
         "interp_own": io.astype(np.float32), "interp_tgt": it.astype(np.float32),
         "gap_max": d["gap_max"], "tcpa_valid": d["tcpa_valid"].astype(np.float32),
         "present": 1.0,
+        # 길이 미상이면 NULL — 0 으로 두면 "위험도 0"(= 안전)과 구분되지 않지만,
+        # 실제로 위험도 0 은 나올 수 없어(공식상 하한이 0 초과) 구분됩니다.
+        "sv10_own": ro.fillna(0.0), "sv10_tgt": rt.fillna(0.0),
     }
     for i, k in enumerate(SEQ_FEATS):
         out[:, i] = np.asarray(cols[k], dtype=np.float32)
@@ -155,8 +191,25 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
     for i, h in enumerate(a.horizons):
         st[:, 8 + i] = dd[f"cv_h{h}"].to_numpy()
 
+    # 제원 — 결측(v2.1 의 13%)은 0. log1p(0)=0 이라 실측 최솟값(2m → 0.18)과
+    # 겹치지 않아 모델이 결측을 구분할 수 있습니다.
+    n0 = 8 + len(a.horizons)
+    lo = (dd["loa_a"] if own_is_a else dd["loa_b"]).to_numpy(dtype=np.float64)
+    lt = (dd["loa_b"] if own_is_a else dd["loa_a"]).to_numpy(dtype=np.float64)
+    bo = (dd["beam_a"] if own_is_a else dd["beam_b"]).to_numpy(dtype=np.float64)
+    bt = (dd["beam_b"] if own_is_a else dd["beam_a"]).to_numpy(dtype=np.float64)
+    st[:, n0] = np.nan_to_num(np.log1p(lo) / LOA_LOG_SCALE)
+    st[:, n0 + 1] = np.nan_to_num(np.log1p(lt) / LOA_LOG_SCALE)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        st[:, n0 + 2] = np.nan_to_num(lo / bo / LB_SCALE, posinf=0.0)
+        st[:, n0 + 3] = np.nan_to_num(lt / bt / LB_SCALE, posinf=0.0)
+
     y = np.stack([dd[f"y_h{h}"].to_numpy() for h in a.horizons], 1).astype(np.int8)
     cv = np.stack([dd[f"cv_h{h}"].to_numpy() for h in a.horizons], 1).astype(np.int8)
+    ytau = dd["y_tau"].to_numpy().astype(np.int8)
+    # 미진입은 NULL → -1. 회귀로 쓸 때 마스크가 필요합니다.
+    tau = dd["tau_min"].to_numpy(dtype=np.float64)
+    tau = np.where(np.isnan(tau), -1.0, tau).astype(np.float32)
     meta = pd.DataFrame({
         "sid": dd["sid"].to_numpy(),
         "ship_own": (dd["ship_a"] if own_is_a else dd["ship_b"]).to_numpy(),
@@ -164,7 +217,7 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
         "ep": dd["ep"].to_numpy(),
         "dir": np.int8(0 if own_is_a else 1),
     })
-    return win.astype(np.float16), st, y, cv, meta
+    return win.astype(np.float16), st, y, cv, ytau, tau, meta
 
 
 def run_session(con, name: str, in_dir: Path, grid_dir: Path,
@@ -175,28 +228,34 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
         return None
     t0 = time.time()
 
-    df = con.sql(load_sql(str(lab), str(grid))).df()
+    risk = Path(a.risk_dir) / name / f"{name}_risk.parquet"
+    specs = Path(a.specs)
+    df = con.sql(load_sql(str(lab), str(grid),
+                          str(risk) if risk.exists() else None,
+                          str(specs) if specs.exists() else None)).df()
     if len(df) == 0:
         return None
 
-    Xs, Ss, Ys, Cs, Ms = [], [], [], [], []
+    Xs, Ss, Ys, Cs, Ts, Us, Ms = [], [], [], [], [], [], []
     for _, d in df.groupby("sid", sort=False):
         for own_is_a in (True, False):
             r = process_sid(d, own_is_a, a)
             if r:
-                Xs.append(r[0]); Ss.append(r[1])
-                Ys.append(r[2]); Cs.append(r[3]); Ms.append(r[4])
+                Xs.append(r[0]); Ss.append(r[1]); Ys.append(r[2]); Cs.append(r[3])
+                Ts.append(r[4]); Us.append(r[5]); Ms.append(r[6])
     if not Xs:
         print(f"  {name}: 샘플 없음")
         return None
 
     X = np.concatenate(Xs); S = np.concatenate(Ss)
     Y = np.concatenate(Ys); C = np.concatenate(Cs)
+    YT = np.concatenate(Ts); TAU = np.concatenate(Us)
     M = pd.concat(Ms, ignore_index=True)
 
     dst = out_dir / name
     dst.mkdir(parents=True, exist_ok=True)
-    for nm, arr in (("X", X), ("S", S), ("Y", Y), ("CV", C)):
+    for nm, arr in (("X", X), ("S", S), ("Y", Y), ("CV", C),
+                    ("YTAU", YT), ("TAU", TAU)):
         np.lib.format.open_memmap(dst / f"{nm}.npy", mode="w+",
                                   dtype=arr.dtype, shape=arr.shape)[:] = arr
     M.to_parquet(dst / "meta.parquet", index=False)
@@ -216,6 +275,15 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
         acc = (Y[:, a.horizons.index(h)] == C[:, a.horizons.index(h)]).mean() * 100
         print(f"  H={h:>2}  평시 {p[0]:5.2f}%  W {p[1]:5.2f}%  A {p[2]:5.2f}%  "
               f"E {p[3]:5.2f}%   CV일치 {acc:5.2f}%")
+
+    pt = np.bincount(YT, minlength=4) / len(YT) * 100
+    lo_i = STATIC_FEATS.index("loa_own")
+    sv_i = SEQ_FEATS.index("sv10_own")
+    print(f"  tau   평시 {pt[0]:5.2f}%  W {pt[1]:5.2f}%  A {pt[2]:5.2f}%  "
+          f"E {pt[3]:5.2f}%   진입 {100 * (TAU >= 0).mean():5.2f}%  "
+          f"중앙 {np.median(TAU[TAU >= 0]) if (TAU >= 0).any() else -1:.1f}분")
+    print(f"  제원   loa 결측 {100 * (S[:, lo_i] == 0).mean():.1f}%   "
+          f"sv10 결측 {100 * (X[:, -1, sv_i] == 0).mean():.1f}%")
     return {"session": name, "n": len(X), "sec": sec}
 
 
@@ -228,15 +296,25 @@ def main() -> int:
     p.add_argument("--stride", type=int, default=STRIDE_SEC, help="기준시각 간격(초)")
     p.add_argument("--horizons", type=int, nargs="+", default=HORIZONS)
     p.add_argument("--min-fill", type=float, default=MIN_FILL)
+    p.add_argument("--risk-dir", default=None, help="기본: <data-dir>/risk")
+    p.add_argument("--specs", default=None,
+                   help="기본: <data-dir>/static/ship_specs.parquet")
     p.add_argument("--memory", default="32GB")
     a = p.parse_args()
 
     data_dir = Path(a.data_dir)
     in_dir, grid_dir = data_dir / "labels", data_dir / "grid"
     out_dir = Path(a.out_dir) if a.out_dir else data_dir / "dataset"
+    if a.risk_dir is None:
+        a.risk_dir = str(data_dir / "risk")
+    if a.specs is None:
+        a.specs = str(data_dir / "static" / "ship_specs.parquet")
     if not in_dir.exists():
         print(f"[error] {in_dir} 없음. label 먼저 실행하세요.", file=sys.stderr)
         return 1
+    if not Path(a.specs).exists():
+        print(f"[warn] {a.specs} 없음 — 제원 피처가 0 으로 채워집니다",
+              file=sys.stderr)
 
     names = a.sessions or sorted(d.name for d in in_dir.iterdir() if d.is_dir())
     con = duckdb.connect()
@@ -262,6 +340,14 @@ def main() -> int:
         "seq_feats": SEQ_FEATS, "static_feats": STATIC_FEATS,
         "grades": ["평시", "Warning", "Alarm", "Emergency"],
         "tcpa_source": "tcpa_raw (clipping removed)",
+        "labels": {
+            "Y": "구간최대 (N,H) — [t, t+H] 최대 등급",
+            "CV": "등속직진 베이스라인 (N,H)",
+            "YTAU": "도달시간 등급 (N,) — label.py --dc/--tc/--t-req/--warn-max",
+            "TAU": "진입까지 남은 시간(분) (N,), 미진입 = -1",
+        },
+        "loa_log_scale": LOA_LOG_SCALE, "lb_scale": LB_SCALE,
+        "specs_src": a.specs, "risk_dir": a.risk_dir,
     }, ensure_ascii=False, indent=2))
     print(f"\n{'=' * 74}\n  합계 {tot:,} 샘플\n{'=' * 74}")
     return 0
