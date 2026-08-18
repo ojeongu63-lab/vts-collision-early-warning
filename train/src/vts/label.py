@@ -118,16 +118,31 @@ tau AS (
             PARTITION BY sid ORDER BY ep
             ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) - ep) / 60.0 AS tau_min
     FROM lab
+),
+cvt AS (
+    SELECT *,
+        -- 등속직진 베이스라인. DCPA 는 불변이고 TCPA 만 1분에 1분씩 줄어드니
+        -- 진입 시점이 결정론적으로 계산됩니다. DCPA 가 이미 조건 밖이면
+        -- 영원히 진입하지 않는 것으로 봅니다(NULL).
+        CASE WHEN NOT tcpa_valid OR tcpa_min <= 0 OR dcpa_nm > {a.dc} THEN NULL
+             ELSE GREATEST(tcpa_min - {a.tc}, 0.0) END AS cv_tau
+    FROM tau
 )
-SELECT * EXCLUDE (ep, tau_min),
+SELECT * EXCLUDE (ep, tau_min, cv_tau),
     tau_min::FLOAT AS tau_min,
+    cv_tau::FLOAT AS cv_tau,
     -- G1110 2.3: 세 등급은 같은 위험에 대한 회피 여유의 차이
     CASE WHEN tau_min IS NULL      THEN 0     -- 진입 없음
          WHEN tau_min = 0          THEN 3     -- 이미 진입 = not able to avoid
          WHEN tau_min <= {a.t_req} THEN 2     -- minimum time to avoid
          WHEN tau_min <= {a.warn_max} THEN 1  -- sufficient space to avoid
-         ELSE 0 END::TINYINT AS y_tau
-FROM tau
+         ELSE 0 END::TINYINT AS y_tau,
+    CASE WHEN cv_tau IS NULL      THEN 0
+         WHEN cv_tau = 0          THEN 3
+         WHEN cv_tau <= {a.t_req} THEN 2
+         WHEN cv_tau <= {a.warn_max} THEN 1
+         ELSE 0 END::TINYINT AS cv_ytau
+FROM cvt
 """
 
 
@@ -190,12 +205,18 @@ def run_session(con, src: Path, out_dir: Path, a) -> dict | None:
           ROUND(100.0*AVG(CASE WHEN y_tau=3 THEN 1 ELSE 0 END),2),
           ROUND(100.0*AVG(CASE WHEN entered THEN 1 ELSE 0 END),2),
           ROUND(100.0*AVG(CASE WHEN tau_min IS NOT NULL THEN 1 ELSE 0 END),2),
-          ROUND(MEDIAN(tau_min), 1)
+          ROUND(MEDIAN(tau_min), 1),
+          ROUND(100.0*AVG(CASE WHEN y_tau=cv_ytau THEN 1 ELSE 0 END),2),
+          ROUND(100.0*SUM(CASE WHEN y_tau>0 AND cv_ytau>0 THEN 1 ELSE 0 END)
+                / NULLIF(SUM(CASE WHEN y_tau>0 THEN 1 ELSE 0 END),0),2),
+          ROUND(MEDIAN(ABS(cv_tau - tau_min)), 2)
         FROM {rel}
     """).fetchone()
     print(f"  tau라벨  평시 {t[0]:5.2f}%  W {t[1]:5.2f}%  A {t[2]:5.2f}%  "
           f"E {t[3]:5.2f}%   현재진입 {t[4]:.2f}%  언젠가진입 {t[5]:.2f}%  "
           f"tau중앙 {t[6]}분")
+    print(f"  CV(tau)  등급일치 {t[7]:.2f}%  경보재현 {t[8]}%  "
+          f"|tau오차| 중앙 {t[9]}분")
     return {"session": name, "n": n, "sec": sec}
 
 

@@ -95,7 +95,7 @@ SELECT l.sid, l.ship_a, l.ship_b, epoch(l.t)::BIGINT AS ep,
        l.interp_a, l.interp_b, l.gap_max,
        l.y_h3, l.y_h5, l.y_h10, l.y_h15,
        l.cv_h3, l.cv_h5, l.cv_h10, l.cv_h15,
-       l.y_tau, l.tau_min,
+       l.y_tau, l.tau_min, l.cv_ytau, l.cv_tau,
        l.hist_sec, l.future_sec,
        ga.sog AS sog_a, ga.cog AS cog_a,
        gb.sog AS sog_b, gb.cog AS cog_b,
@@ -206,10 +206,15 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
 
     y = np.stack([dd[f"y_h{h}"].to_numpy() for h in a.horizons], 1).astype(np.int8)
     cv = np.stack([dd[f"cv_h{h}"].to_numpy() for h in a.horizons], 1).astype(np.int8)
-    ytau = dd["y_tau"].to_numpy().astype(np.int8)
+    # 등급 라벨과 CV 등급을 (N,2) 로 묶습니다 — Y/CV 와 형태를 맞춰
+    # evaluate.py 가 같은 방식으로 읽을 수 있게.
+    ytau = np.stack([dd["y_tau"].to_numpy(), dd["cv_ytau"].to_numpy()],
+                    1).astype(np.int8)
     # 미진입은 NULL → -1. 회귀로 쓸 때 마스크가 필요합니다.
-    tau = dd["tau_min"].to_numpy(dtype=np.float64)
-    tau = np.where(np.isnan(tau), -1.0, tau).astype(np.float32)
+    tv = dd["tau_min"].to_numpy(dtype=np.float64)
+    tc = dd["cv_tau"].to_numpy(dtype=np.float64)
+    tau = np.stack([np.where(np.isnan(tv), -1.0, tv),
+                    np.where(np.isnan(tc), -1.0, tc)], 1).astype(np.float32)
     meta = pd.DataFrame({
         "sid": dd["sid"].to_numpy(),
         "ship_own": (dd["ship_a"] if own_is_a else dd["ship_b"]).to_numpy(),
@@ -235,6 +240,17 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
                           str(specs) if specs.exists() else None)).df()
     if len(df) == 0:
         return None
+
+    # 제원 결측은 v2.1 세션에만 몰려 있어(v1.7 0% / v2.1 12~36%) 무작위가
+    # 아닙니다. 섞어서 학습하면 loa=0 이 "이 샘플은 2024년 9월 이후"라는
+    # 신호가 되어, 제원의 기여와 시기의 기여를 분리할 수 없습니다.
+    # loa 는 선박 속성이라 sid 안에서 일정하므로 조우가 중간에 잘리지 않습니다.
+    n_all = len(df)
+    if not a.allow_missing_specs:
+        df = df[df["loa_a"].notna() & df["loa_b"].notna()]
+        if len(df) == 0:
+            print(f"  {name}: 제원 확보 조우 없음")
+            return None
 
     Xs, Ss, Ys, Cs, Ts, Us, Ms = [], [], [], [], [], [], []
     for _, d in df.groupby("sid", sort=False):
@@ -276,14 +292,19 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
         print(f"  H={h:>2}  평시 {p[0]:5.2f}%  W {p[1]:5.2f}%  A {p[2]:5.2f}%  "
               f"E {p[3]:5.2f}%   CV일치 {acc:5.2f}%")
 
-    pt = np.bincount(YT, minlength=4) / len(YT) * 100
+    pt = np.bincount(YT[:, 0], minlength=4) / len(YT) * 100
     lo_i = STATIC_FEATS.index("loa_own")
-    sv_i = SEQ_FEATS.index("sv10_own")
+    ent = TAU[:, 0] >= 0
     print(f"  tau   평시 {pt[0]:5.2f}%  W {pt[1]:5.2f}%  A {pt[2]:5.2f}%  "
-          f"E {pt[3]:5.2f}%   진입 {100 * (TAU >= 0).mean():5.2f}%  "
-          f"중앙 {np.median(TAU[TAU >= 0]) if (TAU >= 0).any() else -1:.1f}분")
-    print(f"  제원   loa 결측 {100 * (S[:, lo_i] == 0).mean():.1f}%   "
-          f"sv10 결측 {100 * (X[:, -1, sv_i] == 0).mean():.1f}%")
+          f"E {pt[3]:5.2f}%   진입 {100 * ent.mean():5.2f}%  "
+          f"중앙 {np.median(TAU[ent, 0]) if ent.any() else -1:.1f}분")
+    both = ent & (TAU[:, 1] >= 0)
+    print(f"  CV    등급일치 {100 * (YT[:, 0] == YT[:, 1]).mean():5.2f}%   "
+          f"경보재현 {100 * ((YT[:, 0] > 0) & (YT[:, 1] > 0)).sum() / max((YT[:, 0] > 0).sum(), 1):5.2f}%   "
+          f"|오차| 중앙 {np.median(np.abs(TAU[both, 1] - TAU[both, 0])) if both.any() else -1:.2f}분")
+    print(f"  제원   프레임 {n_all:,} -> {len(df):,} "
+          f"(제원미상 {100 * (1 - len(df) / n_all):.1f}% 제외)   "
+          f"샘플 loa 결측 {100 * (S[:, lo_i] == 0).mean():.1f}%")
     return {"session": name, "n": len(X), "sec": sec}
 
 
@@ -299,6 +320,8 @@ def main() -> int:
     p.add_argument("--risk-dir", default=None, help="기본: <data-dir>/risk")
     p.add_argument("--specs", default=None,
                    help="기본: <data-dir>/static/ship_specs.parquet")
+    p.add_argument("--allow-missing-specs", action="store_true",
+                   help="제원 미상 선박이 낀 조우도 포함 (기본: 제외)")
     p.add_argument("--memory", default="32GB")
     a = p.parse_args()
 
@@ -343,11 +366,12 @@ def main() -> int:
         "labels": {
             "Y": "구간최대 (N,H) — [t, t+H] 최대 등급",
             "CV": "등속직진 베이스라인 (N,H)",
-            "YTAU": "도달시간 등급 (N,) — label.py --dc/--tc/--t-req/--warn-max",
-            "TAU": "진입까지 남은 시간(분) (N,), 미진입 = -1",
+            "YTAU": "도달시간 등급 (N,2) — [모델용, 등속직진 CV]",
+            "TAU": "진입까지 남은 시간(분) (N,2) — [실측, CV]. 미진입 = -1",
         },
         "loa_log_scale": LOA_LOG_SCALE, "lb_scale": LB_SCALE,
         "specs_src": a.specs, "risk_dir": a.risk_dir,
+        "require_specs": not a.allow_missing_specs,
     }, ensure_ascii=False, indent=2))
     print(f"\n{'=' * 74}\n  합계 {tot:,} 샘플\n{'=' * 74}")
     return 0
