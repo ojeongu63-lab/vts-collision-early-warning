@@ -2,12 +2,36 @@
 
 모델 종류와 무관하게 예측 배열만 받아 동일한 잣대로 잽니다.
 
-핵심 원칙: 전체 정확도는 의미가 없습니다.
-등속직진(CV) 외삽만으로 87~90%가 맞기 때문에, 모델의 가치는
-CV가 틀리는 구간에서 얼마나 맞히느냐에 있습니다.
+핵심 원칙: 라벨의 85.5%가 평시라, 평시를 평시로 맞히는 것이 지배하는
+지표는 전부 모델 비교에 쓸 수 없습니다. 실측으로 확인한 함정 셋:
+
+    전체 정확도  등속직진(CV)만으로 89.16%. 모델이 오히려 낮게 나옴
+    macroF1(4급) Emergency 가 1/4 지분인데 τ=0 은 현재 dcpa/tcpa 로
+                 결정되는 산수라 어떤 모델이든 0.94~1.00. 남는 25% 가
+                 모델 구분에 기여하지 않고 실제 차이를 희석함
+    valid MAE    실제 평시가 MAE 의 53.8% 를 차지. 경보 등급은 소수 지분
+
+그래서 주지표는 아래 둘입니다.
+
+    누락   실제 경보(W 이상)인데 평시로 낸 비율. 화면에 아예 안 뜨는
+           진짜 실패이고, 등급이 한 칸 어긋나는 것과 무게가 다릅니다
+    A잡음  실제 Alarm 이상을 최소 Warning 으로라도 띄운 비율. 이게 높으면
+           Alarm 재현율 하락은 "등급을 낮게 표시"이지 "위험을 놓침"이 아님
+
+누락은 반드시 [8] 오경보와 짝으로 읽습니다. 임계를 낮추면 누락이 줄고
+오경보가 늘어 한쪽만 보면 아무 말도 못 합니다.
+
+F1 계열은 macroF1(E제외)까지도 이 축을 제대로 못 잽니다. 실측에서 C 는
+A 보다 누락이 3.8%p 낮은데(16.6 vs 20.4) macroF1(E제외)은 0.5391 vs
+0.5405 로 오히려 뒤집힙니다 — Warning 을 더 띄운 대가로 precision 이
+깎여 상쇄되기 때문입니다. 모델 선택은 누락·오경보 쌍으로 하세요.
+
+층화(조우유형·기동·품질·세션)도 정확도 차이만 보면 뒤집힙니다. 기동
+구간에서 모델은 CV보다 정확도가 3.17%p 낮지만, CV 는 그 구간 실제
+경보의 68.7% 를 놓칩니다(모델 20.5%). 그래서 각 층에 누락을 함께 냅니다.
 
 지표
-    1. 전체 정확도 / 순서형 MAE          vs CV 베이스라인
+    1. 전체 — 정확도/MAE + macroF1(E제외) + 누락/A잡음
     2. CV 불일치 구간 정확도             <- 실질 성과
     3. 등급별 recall / precision
     4. 조우유형별 (HO/AM 집중)
@@ -41,13 +65,46 @@ TURN_DEG = 10.0     # 윈도우 내 상대헤딩 변화가 이보다 크면 기�
 
 # ---- 기본 지표 -------------------------------------------------------------
 
+def miss_rate(y: np.ndarray, p: np.ndarray) -> float:
+    """실제 경보(W 이상)인데 평시로 낸 비율 — 화면에 아예 안 뜨는 실패."""
+    al = y > 0
+    return float((al & (p == 0)).sum() / max(al.sum(), 1))
+
+
+def high_seen(y: np.ndarray, p: np.ndarray) -> float:
+    """실제 Alarm 이상을 최소 Warning 으로라도 띄운 비율(A잡음)."""
+    hi = y >= 2
+    return float((hi & (p >= 1)).sum() / max(hi.sum(), 1))
+
+
+def macro_f1(y: np.ndarray, p: np.ndarray, ks=(0, 1, 2, 3)) -> float:
+    """등급별 F1 평균. ks=(0,1,2) 면 Emergency 를 뺍니다.
+
+    E 를 넣으면 어떤 모델이든 0.94~1.00 을 받아 1/4 지분이 상수처럼 깔리고,
+    정작 예측이 필요한 W/A 의 차이가 4분의 1로 희석됩니다.
+    """
+    f = []
+    for k in ks:
+        ty, tp = y == k, p == k
+        n = (ty & tp).sum()
+        r, pr = n / max(ty.sum(), 1), n / max(tp.sum(), 1)
+        f.append(0.0 if r + pr == 0 else 2 * r * pr / (r + pr))
+    return float(np.mean(f))
+
+
 def basic(y: np.ndarray, p: np.ndarray) -> dict:
-    """정확도, 순서형 MAE, 인접 정확도(±1 이내)."""
+    """정확도·MAE 와 함께 누락/A잡음/macroF1 을 냅니다.
+
+    앞의 셋은 평시 지분에 지배되므로 단독으로 읽으면 안 됩니다.
+    """
     return {
         "n": len(y),
         "acc": float((y == p).mean()),
         "mae": float(np.abs(y.astype(int) - p.astype(int)).mean()),
         "adj": float((np.abs(y.astype(int) - p.astype(int)) <= 1).mean()),
+        "mF1": macro_f1(y, p, (0, 1, 2)),
+        "miss": miss_rate(y, p),
+        "seen": high_seen(y, p),
     }
 
 
@@ -96,6 +153,12 @@ def strata(X: np.ndarray, S: np.ndarray, spec: dict) -> dict:
 
 
 def by_group(y, p, cv, key, names=None) -> pd.DataFrame:
+    """층별 정확도와 누락을 함께 냅니다.
+
+    정확도만 보면 뒤집힙니다 — 기동 구간에서 모델은 CV보다 정확도가
+    3.17%p 낮지만 누락은 20.5% vs 68.7% 입니다. 층 안에 평시가 몰려
+    있으면 평시만 잘 맞혀도 정확도가 높게 나오기 때문입니다.
+    """
     rows = []
     for k in np.unique(key):
         m = key == k
@@ -105,10 +168,12 @@ def by_group(y, p, cv, key, names=None) -> pd.DataFrame:
             "그룹": names[int(k)] if names else str(k),
             "n": int(m.sum()),
             "비율%": round(100 * m.mean(), 2),
-            "모델": round(100 * (y[m] == p[m]).mean(), 2),
-            "CV": round(100 * (y[m] == cv[m]).mean(), 2),
-            "차이": round(100 * ((y[m] == p[m]).mean() - (y[m] == cv[m]).mean()), 2),
             "경보율%": round(100 * (y[m] > 0).mean(), 2),
+            "정확도": round(100 * (y[m] == p[m]).mean(), 2),
+            "CV정확": round(100 * (y[m] == cv[m]).mean(), 2),
+            "누락": round(100 * miss_rate(y[m], p[m]), 2),
+            "CV누락": round(100 * miss_rate(y[m], cv[m]), 2),
+            "A잡음": round(100 * high_seen(y[m], p[m]), 2),
         })
     return pd.DataFrame(rows)
 
@@ -321,9 +386,18 @@ def main() -> int:
 
     print("\n[1] 전체")
     bm, bc = basic(y, p), basic(y, cv)
-    print(f"  {'':10} {'모델':>8} {'CV':>8} {'차이':>8}")
+    print(f"  {'':14} {'모델':>8} {'CV':>8} {'차이':>8}")
+    print(f"  --- 주지표 (경보 성능) " + "-" * 26)
+    for k, lab in (("miss", "누락"), ("seen", "A잡음"), ("mF1", "macroF1(E제외)")):
+        d = bm[k] - bc[k]
+        print(f"  {lab:<14} {bm[k]:>8.4f} {bc[k]:>8.4f} {d:>+8.4f}")
+    print(f"  --- 참고 (평시 85.5% 에 지배됨) " + "-" * 18)
     for k, lab in (("acc", "정확도"), ("adj", "±1이내"), ("mae", "MAE")):
-        print(f"  {lab:<10} {bm[k]:>8.4f} {bc[k]:>8.4f} {bm[k] - bc[k]:>+8.4f}")
+        print(f"  {lab:<14} {bm[k]:>8.4f} {bc[k]:>8.4f} {bm[k] - bc[k]:>+8.4f}")
+    print(f"  참고: macroF1(4급) 모델 {macro_f1(y, p):.4f} / CV {macro_f1(y, cv):.4f}"
+          f"  <- E 가 1/4 지분이라 모델 비교에 쓰지 마세요")
+    print("  * 누락은 [8] 오경보와 짝으로 읽으세요. 임계를 낮추면 누락이 줄고 "
+          "오경보가 늡니다.")
 
     print("\n[2] CV 불일치 구간  <- 모델의 실질 기여 영역")
     mm = y != cv
@@ -332,13 +406,16 @@ def main() -> int:
     print(f"  CV 일치 구간 정확도 {100 * (y[~mm] == p[~mm]).mean():.2f}%  "
           f"(여기서 떨어지면 손해)")
 
-    print("\n[3] 등급별")
+    print("\n[3] 등급별   (Emergency = τ=0 = 현재 dcpa/tcpa 로 결정되는 상태 판정."
+          "\n              예측이 아니라 산수라, 낮으면 결함이지만 높다고 성과가 아닙니다)")
     print(per_class(y, p).to_string(index=False,
                                     float_format=lambda v: f"{v:.4f}"))
 
     print("\n[4] 혼동행렬")
     print(confusion(y, p).to_string())
 
+    print("\n  층화 표 읽는 법: 정확도는 층 안 평시 비율에 좌우되니 누락을 함께 보세요."
+          "\n  누락 = 실제 경보인데 평시로 냄 / A잡음 = Alarm 이상을 최소 W 로 띄움")
     print("\n[5] 조우유형별")
     print(by_group(y, p, cv, st["ecm"], ECM).to_string(index=False))
 
@@ -366,7 +443,10 @@ def main() -> int:
         if te:
             print(f"  CV  tau 오차  n {te['n']:,}  MAE {te['MAE']:.2f}분  "
                   f"중앙 {te['중앙']:.2f}분  p90 {te['p90']:.2f}분")
-        print("  (모델 tau 오차는 회귀 출력이 필요 — 등급 예측만으로는 산출 불가)")
+        print("  (모델 tau 오차는 τ 직접 회귀 학습이 있어야 채워집니다. "
+              "<pred>/<session>_raw.npy 가\n"
+              "   저장돼 있지만 지금 값은 등급을 실수로 회귀한 것이라 "
+              "분으로 해석할 수 없습니다)")
     else:
         y_near = np.concatenate([np.load(ds / n / "Y.npy")[:, 0] for n in a.sessions])
         lt = lead_time(M, y_near, p, a.alert_level)
