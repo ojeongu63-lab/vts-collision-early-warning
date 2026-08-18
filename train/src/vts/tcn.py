@@ -24,6 +24,7 @@ pos_weight 로 희소 클래스를 직접 다루고 확률을 그대로 쓸 수 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import sys
@@ -43,6 +44,30 @@ EVAL = ["session_4", "session_7", "session_11", "session_15"]
 GRADES = ["평시", "Warning", "Alarm", "Emergency"]
 BINARY = {"interp_own", "interp_tgt", "tcpa_valid", "present"}
 
+# 물리 지식을 단계적으로 넣어 어디서 개선이 멈추는지 봅니다.
+#   A  항적만                    B  + 선박 제원(어떤 배인가)
+#   C  + SV10 위험도(공식 판단)   D  + CV 예측(등속직진 미래)
+# C 는 B 를 공식으로 압축한 형태입니다(Ds=3L, Ts=7.85L/SOG 가 길이를 씀).
+# C>B 면 도메인 지식 주입이 유효, C<B 면 압축에서 정보 손실입니다.
+FEAT_SETS = {
+    "A": {"loa": False, "sv10": False, "cv": False},
+    "B": {"loa": True,  "sv10": False, "cv": False},
+    "C": {"loa": True,  "sv10": True,  "cv": False},
+    "D": {"loa": True,  "sv10": True,  "cv": True},
+}
+LOA_FEATS = ("loa_own", "loa_tgt", "lb_own", "lb_tgt")
+SV10_FEATS = ("sv10_own", "sv10_tgt")
+
+
+def select_cols(spec: dict, fs: dict) -> tuple[list[int], list[int]]:
+    """피처셋 -> (시퀀스 열, 정적 열) 인덱스. 재생성 없이 열만 고릅니다."""
+    seq = [i for i, n in enumerate(spec["seq_feats"])
+           if fs["sv10"] or n not in SV10_FEATS]
+    st = [i for i, n in enumerate(spec["static_feats"])
+          if (fs["loa"] or n not in LOA_FEATS)
+          and (fs["cv"] or not n.startswith("cv_h"))]
+    return seq, st
+
 
 # ---- 데이터 ----------------------------------------------------------------
 
@@ -58,23 +83,33 @@ class Enc(Dataset):
 
     def __init__(self, ds: Path, names: list[str], mask_fn=None,
                  static_cols: list[int] | None = None,
-                 appr_idx: int | None = None):
+                 seq_cols: list[int] | None = None,
+                 appr_idx: int | None = None, label: str = "y"):
         """appr_idx 가 주어지면 마지막 스텝 tcpa > 0 인 접근중 샘플만 남깁니다.
 
         나머지 55% 는 최근접점을 이미 지났거나 CPA 계산이 불가한 구간으로,
         CV 가 무조건 평시를 내고 실제로도 91~92% 가 평시입니다. 학습에서
         빼면 경보 클래스 비율이 2배가 되고, CV 가 맞히던 구간을 모델이
         망치는 손실도 사라집니다(96.6% -> 98.3%).
+
+        label='ytau' 면 도달시간 라벨(N,) 을 (N,1) 로 실어 헤드가 하나가 됩니다.
+        이때 CV 는 대응 베이스라인이 없어 더미(-1)로 둡니다 — label.py 가
+        구간최대 기준 cv_h* 만 만들기 때문입니다.
         """
         self.X, self.S, self.Y, self.C, self.idx = [], [], [], [], []
+        self.seq_cols = seq_cols
         for si, n in enumerate(names):
             d = ds / n
             if not d.exists():
                 continue
             X = np.load(d / "X.npy", mmap_mode="r")
             S = np.load(d / "S.npy")
-            Y = np.load(d / "Y.npy")
-            C = np.load(d / "CV.npy")
+            if label == "ytau":
+                YC = np.load(d / "YTAU.npy")     # (N,2) = [실측, CV]
+                Y, C = YC[:, :1], YC[:, 1:]
+            else:
+                Y = np.load(d / "Y.npy")
+                C = np.load(d / "CV.npy")
             M = pd.read_parquet(d / "meta.parquet")
             keep = (np.ones(len(X), bool) if mask_fn is None
                     else mask_fn(M))
@@ -92,7 +127,10 @@ class Enc(Dataset):
 
     def __getitem__(self, i):
         s, r = self.idx[i]
-        return (np.asarray(self.X[s][r], dtype=np.float32),
+        x = np.asarray(self.X[s][r], dtype=np.float32)
+        if self.seq_cols is not None:
+            x = x[:, self.seq_cols]
+        return (x,
                 self.S[s][r].astype(np.float32),
                 self.Y[s][r].astype(np.float32),
                 self.C[s][r].astype(np.int64))
@@ -228,13 +266,24 @@ def tune(p: np.ndarray, y: np.ndarray, rounds: int = 3) -> np.ndarray:
 
 # ---- 학습 ------------------------------------------------------------------
 
+def amp_ctx(dev: str, on: bool):
+    """bf16 autocast. Ampere 이상은 bf16 이 fp32 와 지수 범위가 같아
+    GradScaler 없이 안전합니다. 3080 Ti 측정에서 GPU 사용률이 99% 였으므로
+    (데이터 로딩이 아니라) 연산이 병목이고, Tensor Core 가 직접 효과를 냅니다."""
+    if not on or dev != "cuda":
+        return contextlib.nullcontext()
+    return torch.autocast("cuda", dtype=torch.bfloat16)
+
+
 @torch.no_grad()
-def infer(model, dl, mu, sd, dev):
+def infer(model, dl, mu, sd, dev, amp: bool = False):
     model.eval()
     P, Y, C = [], [], []
     for x, s, y, c in dl:
-        x = ((x.to(dev) - mu) / sd).transpose(1, 2)
-        P.append(model(x, s.to(dev)).float().cpu().numpy())
+        x = ((x.to(dev, non_blocking=True) - mu) / sd).transpose(1, 2)
+        with amp_ctx(dev, amp):
+            o = model(x, s.to(dev, non_blocking=True))
+        P.append(o.float().cpu().numpy())
         Y.append(y.numpy()); C.append(c.numpy())
     return np.concatenate(P), np.concatenate(Y), np.concatenate(C)
 
@@ -254,9 +303,17 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--wd", type=float, default=1e-4)
     ap.add_argument("--patience", type=int, default=5)
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--no-amp", action="store_true",
+                    help="bf16 autocast 끄기 (기본은 켬)")
+    ap.add_argument("--compile", action="store_true",
+                    help="torch.compile. 첫 에폭에 컴파일 시간이 붙습니다")
+    ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
+                    help="A 항적만 / B +제원 / C +SV10위험도 / D +CV예측")
+    ap.add_argument("--label", choices=["y", "ytau"], default="y",
+                    help="y 구간최대(N,H) / ytau 도달시간(N,)")
     ap.add_argument("--no-static-cv", action="store_true",
-                    help="정적 cv_h* 4개 제외 (LightGBM 에선 빼도 동일했음)")
+                    help="[구] 정적 cv_h* 제외. --feat-set 이 우선")
     ap.add_argument("--approaching-only", action="store_true",
                     help="tcpa>0 인 접근중 구간만 학습 (나머지는 추론 시 평시)")
     ap.add_argument("--ordinal", action="store_true",
@@ -269,26 +326,45 @@ def main() -> int:
 
     ds = Path(a.data_dir) / "dataset"
     spec = json.loads((ds / "spec.json").read_text())
-    hs, feats = spec["horizons"], spec["seq_feats"]
-    stf = spec["static_feats"]
-    scols = ([i for i, n in enumerate(stf) if not n.startswith("cv_h")]
-             if a.no_static_cv else list(range(len(stf))))
+    hs_all, feats_all = spec["horizons"], spec["seq_feats"]
+    fs = dict(FEAT_SETS[a.feat_set])
+    if a.no_static_cv:
+        fs["cv"] = False
+    qcols, scols = select_cols(spec, fs)
+    feats = [feats_all[i] for i in qcols]
+    # ytau 는 지평이 하나로 합쳐진 라벨이라 헤드도 하나입니다.
+    hs = hs_all if a.label == "y" else ["tau"]
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(0); np.random.seed(0)
+    amp = not a.no_amp and dev == "cuda"
+    if dev == "cuda":
+        # 입력 크기가 고정(B,F,60)이라 cudnn 이 알고리즘을 한 번만 고르면 됩니다.
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
-    ai = feats.index("tcpa_min") if a.approaching_only else None
-    tr_ds = Enc(ds, a.train, lambda M: pair_hash(M.ship_own.to_numpy(),
-                                                 M.ship_tgt.to_numpy()) < a.valid_pct,
-                scols, ai)
-    va_ds = Enc(ds, a.train, lambda M: pair_hash(M.ship_own.to_numpy(),
-                                                 M.ship_tgt.to_numpy()) >= a.valid_pct,
-                scols, ai)
-    print(f"device {dev}   학습 {len(tr_ds):,}   검증 {len(va_ds):,}   "
-          f"정적 {len(scols)}개   "
+    ai = feats_all.index("tcpa_min") if a.approaching_only else None
+    mk = lambda lo, hi: (lambda M: (pair_hash(M.ship_own.to_numpy(),
+                                              M.ship_tgt.to_numpy()) >= lo)
+                         & (pair_hash(M.ship_own.to_numpy(),
+                                      M.ship_tgt.to_numpy()) < hi))
+    tr_ds = Enc(ds, a.train, mk(0, a.valid_pct), scols, qcols, ai, a.label)
+    va_ds = Enc(ds, a.train, mk(a.valid_pct, 100), scols, qcols, ai, a.label)
+    print(f"device {dev}   학습 {len(tr_ds):,}   검증 {len(va_ds):,}")
+    print(f"피처셋 {a.feat_set}  시퀀스 {len(qcols)}/{len(feats_all)}  "
+          f"정적 {len(scols)}/{len(spec['static_feats'])}   "
+          f"라벨 {a.label}({len(hs)}개 헤드)   "
           f"{'순서형' if a.ordinal else '회귀'}"
           + ("   [접근중만]" if a.approaching_only else ""))
 
-    mu_np, sd_np = norm_stats(tr_ds, feats)
+    ckf = Path(a.ckpt) if a.ckpt else Path(a.ckpt_dir) / "best.pt"
+    if a.eval_only and ckf.exists():
+        # 학습 때 쓴 통계를 그대로 씁니다. 200k 샘플 재스캔(약 1분)이 빠지고,
+        # 무엇보다 정규화가 체크포인트와 어긋날 여지가 없습니다.
+        _c = torch.load(ckf, map_location="cpu", weights_only=False)
+        mu_np, sd_np = _c["mu"], _c["sd"]
+    else:
+        mu_np, sd_np = norm_stats(tr_ds, feats)
     mu = torch.tensor(mu_np, device=dev)
     sd = torch.tensor(sd_np, device=dev)
 
@@ -297,13 +373,16 @@ def main() -> int:
                 p=a.dropout, n_out=n_out).to(dev)
     pw = torch.tensor(a.pos_weight, device=dev) if a.ordinal else None
     n_par = sum(p.numel() for p in model.parameters())
-    print(f"파라미터 {n_par:,}")
+    print(f"파라미터 {n_par:,}   batch {a.batch}   "
+          f"{'bf16' if amp else 'fp32'}{'  compile' if a.compile else ''}")
+    if a.compile:
+        model = torch.compile(model)
 
     ck = Path(a.ckpt_dir); ck.mkdir(parents=True, exist_ok=True)
-    dl_tr = DataLoader(tr_ds, a.batch, shuffle=True, num_workers=a.workers,
-                       pin_memory=(dev == "cuda"), drop_last=True)
-    dl_va = DataLoader(va_ds, a.batch * 2, num_workers=a.workers,
-                       pin_memory=(dev == "cuda"))
+    dlk = dict(num_workers=a.workers, pin_memory=(dev == "cuda"),
+               persistent_workers=a.workers > 0, prefetch_factor=4)
+    dl_tr = DataLoader(tr_ds, a.batch, shuffle=True, drop_last=True, **dlk)
+    dl_va = DataLoader(va_ds, a.batch * 2, **dlk)
 
     if not a.eval_only:
         opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
@@ -315,16 +394,17 @@ def main() -> int:
             for x, s, y, _ in dl_tr:
                 x = ((x.to(dev, non_blocking=True) - mu) / sd).transpose(1, 2)
                 y = y.to(dev, non_blocking=True)
-                o = model(x, s.to(dev))
-                loss = (F.binary_cross_entropy_with_logits(
-                            o, to_binary(y), pos_weight=pw)
-                        if a.ordinal else F.smooth_l1_loss(o, y))
+                with amp_ctx(dev, amp):
+                    o = model(x, s.to(dev, non_blocking=True))
+                    loss = (F.binary_cross_entropy_with_logits(
+                                o, to_binary(y), pos_weight=pw)
+                            if a.ordinal else F.smooth_l1_loss(o, y))
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step(); sch.step()
                 tot += loss.item() * len(x); n += len(x)
-            P, Y, _ = infer(model, dl_va, mu, sd, dev)
+            P, Y, _ = infer(model, dl_va, mu, sd, dev, amp)
             G = (np.stack([ord_to_grade(P[:, i]) for i in range(len(hs))], 1)
                  if a.ordinal else P)
             vl = float(np.abs(G - Y).mean())
@@ -332,7 +412,11 @@ def main() -> int:
                   f"{time.time() - t0:.0f}s")
             if vl < best - 1e-5:
                 best, bad = vl, 0
-                torch.save({"model": model.state_dict(), "mu": mu_np, "sd": sd_np,
+                # compile 하면 키에 _orig_mod. 가 붙습니다. 벗겨서 저장해야
+                # compile 없이도 같은 체크포인트를 읽을 수 있습니다.
+                w = {k.replace("_orig_mod.", ""): v
+                     for k, v in model.state_dict().items()}
+                torch.save({"model": w, "mu": mu_np, "sd": sd_np,
                             "scols": scols, "args": vars(a)}, ck / "best.pt")
             else:
                 bad += 1
@@ -341,9 +425,9 @@ def main() -> int:
                     break
 
     sd_ck = torch.load(a.ckpt or ck / "best.pt", map_location=dev, weights_only=False)
-    model.load_state_dict(sd_ck["model"])
+    (model._orig_mod if a.compile else model).load_state_dict(sd_ck["model"])
 
-    P, Y, C = infer(model, dl_va, mu, sd, dev)
+    P, Y, C = infer(model, dl_va, mu, sd, dev, amp)
     ths = []
     print("\n검증 (선박쌍 분할)")
     for i, h in enumerate(hs):
@@ -353,23 +437,33 @@ def main() -> int:
             th = tune(P[:, i], Y[:, i]); g = cut(P[:, i], th)
         ths.append(th)
         mm = Y[:, i] != C[:, i]
-        print(f"  H={h:>2}  정확도 {100 * (g == Y[:, i]).mean():5.2f}%  "
+        print(f"  H={str(h):>4}  정확도 {100 * (g == Y[:, i]).mean():5.2f}%  "
               f"CV {100 * (C[:, i] == Y[:, i]).mean():5.2f}%  "
               f"macroF1 {macro_f1(Y[:, i], g):.4f}  "
               f"불일치구간 {100 * (g[mm] == Y[:, i][mm]).mean():5.2f}%  "
               f"임계 {np.round(th, 2)}")
     (ck / "thresholds.json").write_text(json.dumps(
         {"mode": "ordinal" if a.ordinal else "regression",
+         "feat_set": a.feat_set, "label": a.label,
+         "seq_cols": qcols, "static_cols": scols,
          "thresholds": [t.tolist() for t in ths]}, ensure_ascii=False))
+
+    # 검증셋 원출력. 임계를 다시 잡으려면 등급이 아니라 자르기 전 값이
+    # 필요합니다. idx 는 (세션인덱스, 행) 이라 meta 를 되찾을 수 있습니다.
+    np.savez_compressed(ck / "valid_raw.npz", P=P.astype(np.float32),
+                        Y=Y.astype(np.int8), C=C.astype(np.int8),
+                        idx=va_ds.idx.astype(np.int32),
+                        sessions=np.array(a.train))
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     ti = feats.index("tcpa_min")
     for n in a.eval:
-        e = Enc(ds, [n], None, scols)          # 평가는 항상 전체 구간
+        # 평가는 항상 전체 구간. 열 선택은 학습과 같아야 합니다.
+        e = Enc(ds, [n], None, scols, qcols, None, a.label)
         if len(e) == 0:
             continue
         dl = DataLoader(e, a.batch * 2, num_workers=a.workers)
-        Pe, _, _ = infer(model, dl, mu, sd, dev)
+        Pe, _, _ = infer(model, dl, mu, sd, dev, amp)
         G = np.stack([ord_to_grade(Pe[:, i], ths[i]) if a.ordinal
                        else cut(Pe[:, i], ths[i]) for i in range(len(hs))], 1)
         if a.approaching_only:
@@ -377,6 +471,7 @@ def main() -> int:
             appr = np.asarray(Xn[:, -1, ti], dtype=np.float32) > 0
             G[~appr] = 0                        # 통과후/CPA불가는 평시
         np.save(out / f"{n}.npy", G.astype(np.int8))
+        np.save(out / f"{n}_raw.npy", Pe.astype(np.float32))
         print(f"  {n}: 예측 저장 {G.shape}"
               + (f"  (접근중 {100 * appr.mean():.1f}%)" if a.approaching_only else ""))
     return 0

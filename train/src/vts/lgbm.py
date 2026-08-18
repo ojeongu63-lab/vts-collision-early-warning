@@ -35,10 +35,35 @@ RECENT = 12         # 최근 구간 = 12스텝 = 2분
 VALID_Q = 0.85      # 세션 내 시간 분할 지점
 BUFFER = 1500       # 초. (k + max_H) 만큼 떼어 조우세션 누설 차단
 
-CORE = ["rng_nm", "dcpa_nm", "tcpa_min", "range_rate", "rel_speed"]
+CORE = ["rng_nm", "dcpa_nm", "tcpa_min", "range_rate", "rel_speed",
+        "sv10_own", "sv10_tgt"]   # 위험도도 값·추세·변동이 모두 의미 있음
 ANGLE = ["brg_sin", "brg_cos", "hdg_sin", "hdg_cos"]
 STATE = ["sog_own", "sog_tgt", "cog_own_sin", "cog_own_cos"]
 QUAL = ["interp_own", "interp_tgt", "gap_max", "tcpa_valid", "present"]
+
+# tcn.py 와 같은 구성. 캐시는 전체 피처로 한 번만 만들고 여기서 이름으로
+# 거릅니다 — extract() 가 피처를 독립적으로 통계 내므로 나중에 빼도
+# 다른 피처의 값이 바뀌지 않습니다.
+FEAT_SETS = {
+    "A": {"loa": False, "sv10": False, "cv": False},
+    "B": {"loa": True,  "sv10": False, "cv": False},
+    "C": {"loa": True,  "sv10": True,  "cv": False},
+    "D": {"loa": True,  "sv10": True,  "cv": True},
+}
+
+
+def keep_cols(names: list[str], fs: dict) -> list[int]:
+    """피처셋에 맞는 열 인덱스. 시퀀스 통계는 접두어, 정적은 st_ 로 판별."""
+    out = []
+    for k, n in enumerate(names):
+        if not fs["sv10"] and n.startswith("sv10_"):
+            continue
+        if not fs["loa"] and n.startswith(("st_loa_", "st_lb_")):
+            continue
+        if not fs["cv"] and n.startswith("st_cv_"):
+            continue
+        out.append(k)
+    return out
 
 PARAMS = {
     "objective": "regression_l1",   # 순서형 라벨엔 L2보다 이상치에 강함
@@ -79,8 +104,8 @@ def extract(X: np.ndarray, S: np.ndarray, feats: list[str]) -> tuple:
     def add(v, n):
         out.append(np.asarray(v, dtype=np.float32)); names.append(n)
 
-    # 핵심 지표: 값·추세·변동을 모두
-    for c in CORE:
+    # 핵심 지표: 값·추세·변동을 모두. spec 에 없는 피처는 건너뜁니다
+    for c in [c for c in CORE if c in i]:
         a = X[:, :, i[c]].astype(np.float32)
         add(a[:, -1], f"{c}_last")
         add(_slope(a), f"{c}_slope")
@@ -191,8 +216,12 @@ def load_split(ds: Path, cache: Path, names: list[str], hi: int, a,
     Xt, Yt, Xv, Yv, Cv = [], [], [], [], []
     for n in names:
         F = np.load(cache / f"{n}.npy")
-        Y = np.load(ds / n / "Y.npy")[:, hi]
-        C = np.load(ds / n / "CV.npy")[:, hi]
+        if a.label == "ytau":
+            YC = np.load(ds / n / "YTAU.npy")    # (N,2) = [실측, 등속직진 CV]
+            Y, C = YC[:, 0], YC[:, 1]
+        else:
+            Y = np.load(ds / n / "Y.npy")[:, hi]
+            C = np.load(ds / n / "CV.npy")[:, hi]
         M = pd.read_parquet(ds / n / "meta.parquet")
         h = pair_hash(M.ship_own.to_numpy(), M.ship_tgt.to_numpy())
         tr, va = h < a.valid_pct, h >= a.valid_pct
@@ -253,7 +282,12 @@ def main() -> int:
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"])
     ap.add_argument("--min-leaf", type=int, default=PARAMS["min_data_in_leaf"])
     ap.add_argument("--lr", type=float, default=PARAMS["learning_rate"])
-    ap.add_argument("--no-cv-feat", action="store_true", help="cv_h* 정적피처 제외")
+    ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
+                    help="A 항적만 / B +제원 / C +SV10위험도 / D +CV예측")
+    ap.add_argument("--label", choices=["y", "ytau"], default="y",
+                    help="y 구간최대(지평별) / ytau 도달시간(단일)")
+    ap.add_argument("--no-cv-feat", action="store_true",
+                    help="[구] cv_h* 제외. --feat-set 이 우선")
     ap.add_argument("--valid-pct", type=int, default=85,
                     help="선박쌍 해시 기준 학습 비율(퍼센트)")
     ap.add_argument("--approaching-only", action="store_true",
@@ -264,10 +298,10 @@ def main() -> int:
     ds = Path(a.data_dir) / "dataset"
     cache = Path(a.data_dir) / "features"
     spec = json.loads((ds / "spec.json").read_text())
-    if a.horizon not in spec["horizons"]:
+    if a.label == "y" and a.horizon not in spec["horizons"]:
         print(f"[error] H={a.horizon} 없음", file=sys.stderr)
         return 1
-    hi = spec["horizons"].index(a.horizon)
+    hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
 
     print("피처 추출...")
     build_cache(ds, cache, a.train + a.eval, spec)
@@ -275,14 +309,17 @@ def main() -> int:
     if a.cache:
         return 0
 
-    drop = [k for k, n in enumerate(names) if n.startswith("st_cv_")] \
-        if a.no_cv_feat else []
-    keep = [k for k in range(len(names)) if k not in drop]
+    fs = dict(FEAT_SETS[a.feat_set])
+    if a.no_cv_feat:
+        fs["cv"] = False
+    keep = keep_cols(names, fs)
     fn = [names[k] for k in keep]
 
     Xt, Yt, Xv, Yv, Cv = load_split(ds, cache, a.train, hi, a, names)
     Xt, Xv = Xt[:, keep], Xv[:, keep]
-    print(f"\n학습 {Xt.shape}  검증 {Xv.shape}  피처 {len(fn)}")
+    tag = f"H={a.horizon}" if a.label == "y" else "tau"
+    print(f"\n피처셋 {a.feat_set}  라벨 {a.label}({tag})")
+    print(f"학습 {Xt.shape}  검증 {Xv.shape}  피처 {len(fn)}/{len(names)}")
     print(f"라벨 분포(학습) " + "  ".join(
         f"{GRADES[g]} {100 * (Yt == g).mean():.2f}%" for g in range(4)))
 
@@ -304,7 +341,8 @@ def main() -> int:
           f"CV {100 * (Cv == Yv).mean():.2f}%   "
           f"macroF1 {macro_f1(Yv, gv):.4f}")
     mm = Yv != Cv
-    print(f"CV 불일치 구간 {mm.sum():,}건에서 {100 * (gv[mm] == Yv[mm]).mean():.2f}%")
+    print(f"CV 불일치 구간 {mm.sum():,}건에서 "
+          f"{100 * (gv[mm] == Yv[mm]).mean():.2f}%")
 
     imp = pd.DataFrame({"feat": fn, "gain": m.feature_importance("gain")})
     imp = imp.sort_values("gain", ascending=False)
@@ -312,9 +350,12 @@ def main() -> int:
     print(imp.head(20).to_string(index=False))
 
     md = Path(a.model_dir); md.mkdir(parents=True, exist_ok=True)
-    m.save_model(str(md / f"h{a.horizon}.txt"))
-    (md / f"h{a.horizon}_th.json").write_text(json.dumps(th.tolist()))
-    imp.to_csv(md / f"h{a.horizon}_importance.csv", index=False)
+    stem = f"h{a.horizon}" if a.label == "y" else "tau"
+    m.save_model(str(md / f"{stem}.txt"))
+    (md / f"{stem}_th.json").write_text(json.dumps(
+        {"feat_set": a.feat_set, "label": a.label,
+         "thresholds": th.tolist()}, ensure_ascii=False))
+    imp.to_csv(md / f"{stem}_importance.csv", index=False)
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     for n in a.eval:
@@ -328,9 +369,13 @@ def main() -> int:
             # 통과후/CPA불가 구간은 모델을 태우지 않고 평시로 둠
             g = np.where(Fa[:, names.index("tcpa_min_last")] > 0, g, 0).astype(np.int8)
         fp = out / f"{n}.npy"
-        P = np.load(fp) if fp.exists() else np.zeros((len(F), len(spec["horizons"])),
-                                                     dtype=np.int8)
-        P[:, hi] = g
+        if a.label == "ytau":
+            P = g.astype(np.int8)                   # (N,) 단일 지평
+        else:
+            # 지평별로 따로 학습하므로 기존 파일에 열만 채워 넣습니다
+            P = (np.load(fp) if fp.exists() and np.load(fp).ndim == 2
+                 else np.zeros((len(F), len(spec["horizons"])), dtype=np.int8))
+            P[:, hi] = g
         np.save(fp, P)
         print(f"  {n}: 예측 저장 {P.shape}")
     return 0
