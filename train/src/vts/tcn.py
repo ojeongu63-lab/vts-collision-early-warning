@@ -44,6 +44,14 @@ EVAL = ["session_4", "session_7", "session_11", "session_15"]
 GRADES = ["평시", "Warning", "Alarm", "Emergency"]
 BINARY = {"interp_own", "interp_tgt", "tcpa_valid", "present"}
 
+# --- τ 직접 회귀 (--target tau) ----------------------------------------------
+# 30분에서 자릅니다. 진입 샘플의 25.5% 가 이보다 멀고(최대 574분), 그 구간은
+# 등급이 어차피 평시라 실용상 잃는 게 없습니다. 자르지 않으면 꼬리가 손실을
+# 지배해 정작 경계 근처를 못 배웁니다.
+TAU_MAX = 30.0
+# u = TAU_MAX - tau 이므로 tau 15/5/0분 경계가 u 15/25/30 이 됩니다.
+TAU_TH = np.array([TAU_MAX - 15.0, TAU_MAX - 5.0, TAU_MAX - 1e-6])
+
 # 물리 지식을 단계적으로 넣어 어디서 개선이 멈추는지 봅니다.
 #   A  항적만                    B  + 선박 제원(어떤 배인가)
 #   C  + SV10 위험도(공식 판단)   D  + CV 예측(등속직진 미래)
@@ -84,7 +92,8 @@ class Enc(Dataset):
     def __init__(self, ds: Path, names: list[str], mask_fn=None,
                  static_cols: list[int] | None = None,
                  seq_cols: list[int] | None = None,
-                 appr_idx: int | None = None, label: str = "y"):
+                 appr_idx: int | None = None, label: str = "y",
+                 target: str = "grade"):
         """appr_idx 가 주어지면 마지막 스텝 tcpa > 0 인 접근중 샘플만 남깁니다.
 
         나머지 55% 는 최근접점을 이미 지났거나 CPA 계산이 불가한 구간으로,
@@ -104,7 +113,16 @@ class Enc(Dataset):
                 continue
             X = np.load(d / "X.npy", mmap_mode="r")
             S = np.load(d / "S.npy")
-            if label == "ytau":
+            if label == "ytau" and target == "tau":
+                # 등급 대신 도달시간 자체를 맞힙니다. 부호를 뒤집어 담는 이유는
+                # "클수록 급함"이라는 기존 규약을 지키기 위해서입니다 — cut/tune/
+                # threshold.py 가 전부 오름차순 임계를 전제합니다.
+                #   u = TAU_MAX - clip(tau, 0, TAU_MAX),  미진입(-1) -> u = 0
+                # 되돌리면 tau_hat = TAU_MAX - u 라 분 단위로 바로 읽힙니다.
+                TC = np.load(d / "TAU.npy").astype(np.float32)  # (N,2) [실측, CV]
+                TC = np.where(TC < 0, TAU_MAX, np.minimum(TC, TAU_MAX))
+                Y, C = TAU_MAX - TC[:, :1], TAU_MAX - TC[:, 1:]
+            elif label == "ytau":
                 YC = np.load(d / "YTAU.npy")     # (N,2) = [실측, CV]
                 Y, C = YC[:, :1], YC[:, 1:]
             else:
@@ -249,14 +267,18 @@ def macro_f1(y: np.ndarray, g: np.ndarray) -> float:
     return float(np.mean(f))
 
 
-def tune(p: np.ndarray, y: np.ndarray, rounds: int = 3) -> np.ndarray:
-    th = np.array([0.5, 1.5, 2.5])
+def tune(p: np.ndarray, y: np.ndarray, rounds: int = 3,
+         th0: np.ndarray | None = None, top: float = 2.95,
+         step: float = 0.05) -> np.ndarray:
+    """임계 좌표하강. 기본은 등급 회귀(0~3) 범위이고, τ 회귀는 0~TAU_MAX 라
+    시작점과 상한을 바깥에서 넘겨야 합니다."""
+    th = np.array([0.5, 1.5, 2.5]) if th0 is None else np.asarray(th0, float)
     best = macro_f1(y, cut(p, th))
     for _ in range(rounds):
         for k in range(3):
-            lo = th[k - 1] + 0.05 if k > 0 else 0.05
-            hi = th[k + 1] - 0.05 if k < 2 else 2.95
-            for v in np.arange(lo, hi + 1e-9, 0.05):
+            lo = th[k - 1] + step if k > 0 else step
+            hi = th[k + 1] - step if k < 2 else top
+            for v in np.arange(lo, hi + 1e-9, step):
                 t2 = th.copy(); t2[k] = v
                 s = macro_f1(y, cut(p, t2))
                 if s > best:
@@ -314,6 +336,9 @@ def main() -> int:
                     help="A 항적만 / B +제원 / C +SV10위험도 / D +CV예측")
     ap.add_argument("--label", choices=["y", "ytau"], default="y",
                     help="y 구간최대(N,H) / ytau 도달시간(N,)")
+    ap.add_argument("--target", choices=["grade", "tau"], default="grade",
+                    help="grade 등급을 실수로 회귀 / tau 도달시간(분)을 직접 회귀. "
+                         "tau 는 --label ytau 에서만")
     ap.add_argument("--no-static-cv", action="store_true",
                     help="[구] 정적 cv_h* 제외. --feat-set 이 우선")
     ap.add_argument("--approaching-only", action="store_true",
@@ -336,6 +361,10 @@ def main() -> int:
     feats = [feats_all[i] for i in qcols]
     # ytau 는 지평이 하나로 합쳐진 라벨이라 헤드도 하나입니다.
     hs = hs_all if a.label == "y" else ["tau"]
+    tau_reg = a.target == "tau"
+    if tau_reg and a.label != "ytau":
+        print("[error] --target tau 는 --label ytau 에서만", file=sys.stderr)
+        return 1
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(0); np.random.seed(0)
     amp = not a.no_amp and dev == "cuda"
@@ -350,8 +379,8 @@ def main() -> int:
                                               M.ship_tgt.to_numpy()) >= lo)
                          & (pair_hash(M.ship_own.to_numpy(),
                                       M.ship_tgt.to_numpy()) < hi))
-    tr_ds = Enc(ds, a.train, mk(0, a.valid_pct), scols, qcols, ai, a.label)
-    va_ds = Enc(ds, a.train, mk(a.valid_pct, 100), scols, qcols, ai, a.label)
+    tr_ds = Enc(ds, a.train, mk(0, a.valid_pct), scols, qcols, ai, a.label, a.target)
+    va_ds = Enc(ds, a.train, mk(a.valid_pct, 100), scols, qcols, ai, a.label, a.target)
     print(f"device {dev}   학습 {len(tr_ds):,}   검증 {len(va_ds):,}")
     print(f"피처셋 {a.feat_set}  시퀀스 {len(qcols)}/{len(feats_all)}  "
           f"정적 {len(scols)}/{len(spec['static_feats'])}   "
@@ -435,25 +464,45 @@ def main() -> int:
     for i, h in enumerate(hs):
         if a.ordinal:
             th = tune_ord(P[:, i], Y[:, i]); g = ord_to_grade(P[:, i], th)
+        elif tau_reg:
+            # 등급 경계를 u 공간에서 잡습니다. tau 15/5/0분 = u 15/25/30.
+            yg = cut(Y[:, i], TAU_TH)
+            th = tune(P[:, i], yg, th0=TAU_TH, top=TAU_MAX - 0.1, step=0.25)
+            g = cut(P[:, i], th)
         else:
             th = tune(P[:, i], Y[:, i]); g = cut(P[:, i], th)
         ths.append(th)
-        mm = Y[:, i] != C[:, i]
-        print(f"  H={str(h):>4}  정확도 {100 * (g == Y[:, i]).mean():5.2f}%  "
-              f"CV {100 * (C[:, i] == Y[:, i]).mean():5.2f}%  "
-              f"macroF1 {macro_f1(Y[:, i], g):.4f}  "
-              f"불일치구간 {100 * (g[mm] == Y[:, i][mm]).mean():5.2f}%  "
+        yi = cut(Y[:, i], TAU_TH) if tau_reg else Y[:, i]
+        ci = cut(C[:, i], TAU_TH) if tau_reg else C[:, i]
+        mm = yi != ci
+        print(f"  H={str(h):>4}  정확도 {100 * (g == yi).mean():5.2f}%  "
+              f"CV {100 * (ci == yi).mean():5.2f}%  "
+              f"macroF1 {macro_f1(yi, g):.4f}  "
+              f"불일치구간 {100 * (g[mm] == yi[mm]).mean():5.2f}%  "
               f"임계 {np.round(th, 2)}")
+        if tau_reg:
+            # 회귀의 본래 목적. 실제 진입한 구간에서 몇 분 틀렸나.
+            e = Y[:, i] > 0
+            err = np.abs((TAU_MAX - P[e, i]) - (TAU_MAX - Y[e, i]))
+            print(f"           τ 오차  n {int(e.sum()):,}  MAE {err.mean():.2f}분  "
+                  f"중앙 {np.median(err):.2f}분  p90 {np.percentile(err, 90):.2f}분"
+                  f"   (임계를 분으로 읽으면 {np.round(TAU_MAX - th[::-1], 2)})")
     (ck / "thresholds.json").write_text(json.dumps(
         {"mode": "ordinal" if a.ordinal else "regression",
-         "feat_set": a.feat_set, "label": a.label,
+         "feat_set": a.feat_set, "label": a.label, "target": a.target,
+         "tau_max": TAU_MAX if tau_reg else None,
          "seq_cols": qcols, "static_cols": scols,
          "thresholds": [t.tolist() for t in ths]}, ensure_ascii=False))
 
     # 검증셋 원출력. 임계를 다시 잡으려면 등급이 아니라 자르기 전 값이
     # 필요합니다. idx 는 (세션인덱스, 행) 이라 meta 를 되찾을 수 있습니다.
+    # Y/C 는 등급으로 저장합니다. threshold.py 가 평가셋에서는 YTAU.npy(등급)를
+    # 읽으므로 검증셋도 같은 자여야 합니다. τ 회귀는 Y 가 0~TAU_MAX 실수라
+    # 그대로 int8 로 캐스팅하면 "u>0" 이 전부 경보로 읽혀 임계 선택이 망가집니다.
+    Yv = cut(Y, TAU_TH) if tau_reg else Y
+    Cv = cut(C, TAU_TH) if tau_reg else C
     np.savez_compressed(ck / "valid_raw.npz", P=P.astype(np.float32),
-                        Y=Y.astype(np.int8), C=C.astype(np.int8),
+                        Y=Yv.astype(np.int8), C=Cv.astype(np.int8),
                         idx=va_ds.idx.astype(np.int32),
                         sessions=np.array(a.train))
 
@@ -461,7 +510,7 @@ def main() -> int:
     ti = feats.index("tcpa_min")
     for n in a.eval:
         # 평가는 항상 전체 구간. 열 선택은 학습과 같아야 합니다.
-        e = Enc(ds, [n], None, scols, qcols, None, a.label)
+        e = Enc(ds, [n], None, scols, qcols, None, a.label, a.target)
         if len(e) == 0:
             continue
         dl = DataLoader(e, a.batch * 2, num_workers=a.workers)
