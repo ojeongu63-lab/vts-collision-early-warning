@@ -42,8 +42,10 @@ A 보다 누락이 3.8%p 낮은데(16.6 vs 20.4) macroF1(E제외)은 0.5391 vs
     9. 세션별 (도메인 시프트)
 
 사용법
+    python -m vts.evaluate --pred preds/tcn_hyst_C_op --label ytau \
+        --dataset data/dataset_hyst \
+        --sessions session_4 session_7 session_11 session_15
     python -m vts.evaluate --pred preds/lgbm --sessions session_4 session_7
-    python -m vts.evaluate --pred preds/tcn --horizon 10 --alert-level 2
 """
 
 from __future__ import annotations

@@ -16,9 +16,12 @@ pos_weight 로 희소 클래스를 직접 다루고 확률을 그대로 쓸 수 
 시간으로 자르면 학습에서 본 쌍이 검증에 나타나 성능이 부풀려집니다.
 
 사용법
-    python -m vts.tcn --epochs 20
-    python -m vts.tcn --channels 128 --no-static-cv
-    python -m vts.tcn --eval-only --ckpt models/tcn/best.pt
+    python -m vts.tcn --label ytau --feat-set C --epochs 20 \
+        --dataset data/dataset_hyst --ckpt-dir models/tcn_hyst_C \
+        --out preds/tcn_hyst_C
+    python -m vts.tcn --label ytau --feat-set C --eval-only \
+        --dataset data/dataset_hyst --ckpt-dir models/tcn_hyst_C \
+        --out preds/tcn_hyst_C
 """
 
 from __future__ import annotations

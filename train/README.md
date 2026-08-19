@@ -134,21 +134,26 @@ python -m vts.relabel --labels data/labels_hyst --out data/dataset_hyst \
 python -m vts.tcn --label ytau --feat-set C --epochs 20 \
     --dataset data/dataset_hyst \
     --ckpt-dir models/tcn_hyst_C --out preds/tcn_hyst_C
-python -m vts.lgbm --cache                    # 통계 피처만 추출
-python -m vts.lgbm --label ytau --feat-set C
 
 # 재추론만 (원출력 저장 / 학습 없이)
 python -m vts.tcn --label ytau --feat-set C --eval-only \
-    --ckpt-dir models/tcn_ytau_C --out preds/tcn_ytau_C
+    --dataset data/dataset_hyst \
+    --ckpt-dir models/tcn_hyst_C --out preds/tcn_hyst_C
 
 # 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인
-python -m vts.threshold --pred preds/tcn_ytau_C --fit-valid \
-    --sweep-w 0.25 0.45 0.10 --sweep-a 1.15 1.30 1.45 1.60 1.75 1.90 \
-    --false-ratio 2.0 2.0 --save-preds preds/tcn_ytau_C_op
+python -m vts.threshold --pred preds/tcn_hyst_C --dataset data/dataset_hyst \
+    --fit-valid --sweep-w 0.25 0.45 0.10 \
+    --sweep-a 1.15 1.30 1.45 1.60 1.75 1.90 \
+    --false-ratio 2.0 2.0 --save-preds preds/tcn_hyst_C_op
 
 # 평가 — 모델 종류 무관
-python -m vts.evaluate --pred preds/tcn_ytau_C_op --label ytau \
+python -m vts.evaluate --pred preds/tcn_hyst_C_op --label ytau \
+    --dataset data/dataset_hyst \
     --sessions session_4 session_7 session_11 session_15
+
+# LightGBM 베이스라인 (비교용. 현재 운용 경로는 아님)
+python -m vts.lgbm --cache                    # 통계 피처만 추출
+python -m vts.lgbm --label ytau --feat-set C
 ```
 
 모든 임계값은 CLI 인자로 노출되어 있어 코드 수정 없이 재실험할 수 있습니다.

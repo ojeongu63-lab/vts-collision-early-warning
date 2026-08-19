@@ -9,8 +9,9 @@
 (예: 오경보 <= 3건/h) 아래에서 재현율이 얼마나 남는지 봅니다.
 
 사용법
-    python -m vts.threshold --pred preds/tcn_ytau_A --sweep
-    python -m vts.threshold --pred preds/tcn_ytau_A --target-false 3.0
+    python -m vts.threshold --pred preds/tcn_hyst_C --dataset data/dataset_hyst \
+        --fit-valid --false-ratio 2.0 2.0 --save-preds preds/tcn_hyst_C_op
+    python -m vts.threshold --pred preds/tcn_hyst_C --sweep --target-false 3.0
 """
 
 from __future__ import annotations
