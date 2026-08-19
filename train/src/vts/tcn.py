@@ -291,6 +291,8 @@ def infer(model, dl, mu, sd, dev, amp: bool = False):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
+    ap.add_argument("--dataset", default=None,
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
     ap.add_argument("--out", default=str(ROOT / "preds" / "tcn"))
     ap.add_argument("--ckpt-dir", default=str(ROOT / "models" / "tcn"))
     ap.add_argument("--train", nargs="+", default=TRAIN)
@@ -324,7 +326,7 @@ def main() -> int:
     ap.add_argument("--ckpt", default=None)
     a = ap.parse_args()
 
-    ds = Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
     spec = json.loads((ds / "spec.json").read_text())
     hs_all, feats_all = spec["horizons"], spec["seq_feats"]
     fs = dict(FEAT_SETS[a.feat_set])

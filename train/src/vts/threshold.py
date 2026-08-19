@@ -159,6 +159,8 @@ def evaluate_th(r, y, meta, th, hrs) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
+    ap.add_argument("--dataset", default=None,
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
     ap.add_argument("--pred", required=True)
     ap.add_argument("--sessions", nargs="+", default=EVAL)
     ap.add_argument("--base-th", type=float, nargs=3, default=None,
@@ -184,7 +186,7 @@ def main() -> int:
                     help="신규 임계로 자른 등급을 DIR 에 저장 (evaluate.py 용)")
     a = ap.parse_args()
 
-    ds = Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
     ckd = ROOT / "models" / Path(a.pred).name
     if a.fit_valid:
         r, y, cv, meta = load_valid(ds, ckd)

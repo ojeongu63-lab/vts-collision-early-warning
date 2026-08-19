@@ -356,6 +356,8 @@ def load(ds: Path, names: list[str], pred: Path, hi: int, label: str = "y"):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
+    ap.add_argument("--dataset", default=None,
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
     ap.add_argument("--pred", required=True, help="<pred>/<session>.npy")
     ap.add_argument("--sessions", nargs="+", required=True)
     ap.add_argument("--horizon", type=int, default=10)
@@ -365,7 +367,7 @@ def main() -> int:
                     help="경보로 간주할 등급 하한 (2=Alarm)")
     a = ap.parse_args()
 
-    ds = Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
     spec = json.loads((ds / "spec.json").read_text())
     if a.label == "y" and a.horizon not in spec["horizons"]:
         print(f"[error] H={a.horizon} 없음. {spec['horizons']}", file=sys.stderr)

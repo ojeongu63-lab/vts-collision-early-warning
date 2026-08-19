@@ -33,11 +33,22 @@ CV 베이스라인도 함께 생성합니다. 등속직진 가정에서는 t+H �
 출력
     <name>_labels.parquet
 
+**진입에는 히스테리시스가 필요합니다**(`--hysteresis`). 진입 판정이 프레임마다
+독립이면 DCPA 가 임계를 미세하게 오갈 때 등급이 뒤집힙니다 — 실측에서 0.291 과
+0.309 사이(18m 차이)에서 3<->2 가 반복됐고 한 세션 최대 258 회였습니다.
+그 깜빡임은 위험하지 않은 조우의 잡음이 아닙니다. 켜짐 11회 이상 세션은 78.1%
+가 실제로 0.3nm 안으로 들어옵니다(켜짐 1회 세션은 27.0%) — 즉 가장 잘 배워야
+할 구간의 학습 신호가 가장 심하게 망가져 있습니다.
+
+유지 구간의 등급은 Alarm 입니다. Emergency 로 두면 E 가 3.10% -> 5.68% 로 뛰어
+W+A 합계를 넘고 등급 체계가 평시/E 2단계로 무너집니다.
+
 사용법
     python -m vts.label
     python -m vts.label session_9 --horizons 3 5 10 15
     python -m vts.label --emg 0.2 5 --alm 0.3 10 --wrn 0.5 15
     python -m vts.label --t-req 3          # 관제 개입시간 민감도
+    python -m vts.label --hysteresis --out-dir data/labels_hyst
 """
 
 from __future__ import annotations
@@ -66,10 +77,40 @@ T_REQ = 5.0        # 분.  관제 개입 소요(인지+VHF+항해사 판단). �
                    #      민감도 분석용 파라미터로 두고 3/5/8 비교.
 WARN_MAX = 15.0    # 분.  Warning 상한. tau 20분 초과 구간은 DCPA 3분변화가
                    #      양수로 뒤집혀(멀어지는 중) 예측 신호가 없음(실측).
+EXIT_DC = 0.5      # nm.  히스테리시스 이탈 DCPA. 기존 WRN 임계와 동일
+EXIT_TC = 20.0     # 분.  히스테리시스 이탈 TCPA
 
 
 def build_sql(path: str, a) -> str:
     hs = a.horizons
+    # 히스테리시스 — 진입은 0.3/15 에서 켜고, 확실히 벗어날 때만 끕니다.
+    # 실측에서 DCPA 가 0.291 <-> 0.309 를 오가는 동안 등급이 3<->2 로 뒤집혔고
+    # 한 세션에서 최대 258 회 반복됐습니다. 그 깜빡임은 무해한 잡음이 아니라
+    # 가장 위험한 조우에 몰려 있습니다 — 켜짐 11회 이상 세션은 78.1% 가 실제로
+    # 0.3nm 안으로 들어옵니다(켜짐 1회 세션은 27.0%).
+    #
+    # 유지 구간을 E 가 아니라 A 로 두는 게 핵심입니다. 그냥 두면 E 가
+    # 3.10% -> 5.68% 로 뛰어 W+A 합계를 넘고 등급 체계가 평시/E 2단계로
+    # 무너집니다. "계속 주시하라"가 "긴급"은 아닙니다.
+    # E 의 기준. 기본은 "진입 상태면 E"(기존 라벨 그대로)입니다.
+    #
+    # --emg-tc 를 주면 진입 상태 안에서 TCPA 로 E/A 를 가릅니다. 진입 조건은
+    # DCPA 에 걸려 있고 DCPA 는 프레임마다 튀므로, 그걸 등급 경계로 쓰면
+    # 래칭으로 상태를 안정시켜도 등급이 그대로 깜빡입니다(실측: 라벨 전환이
+    # 1.25 -> 1.37 회/조우 로 오히려 늘었음). TCPA 는 최근접이 다가올수록
+    # 단조 감소해서 튀지 않습니다 — 같은 래칭에서 0.59 회/조우.
+    #
+    # 부수 효과가 하나 더 있습니다. 최근접점을 지나면 TCPA 가 0 이 되는데,
+    # 래칭이 걸려 있으면 이탈(DCPA>0.5)까지 E 가 유지됩니다. 기존 라벨은
+    # 두 배가 가장 가까운 그 순간에 등급이 0 으로 떨어졌습니다.
+    emg = f"tcpa_min <= {a.emg_tc}" if a.emg_tc else "TRUE"
+    ent_h = (f"""COALESCE(last_value(
+            CASE WHEN entered THEN 1
+                 WHEN dcpa_nm > {a.exit_dc} OR tcpa_min > {a.exit_tc} THEN 0
+                 END IGNORE NULLS) OVER (
+            PARTITION BY sid ORDER BY ep
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) = 1"""
+             if a.hysteresis else "entered")
     # 구간최대 라벨 — RANGE 로 시간 기준 윈도우
     ylab = ",\n        ".join(
         f"MAX(g) OVER (PARTITION BY sid ORDER BY ep "
@@ -109,38 +150,49 @@ lab AS (
     FROM sm
     WINDOW s AS (PARTITION BY sid)
 ),
+hys AS (
+    -- 히스테리시스가 꺼져 있으면 entered 를 그대로 복사합니다.
+    SELECT *, {ent_h} AS entered_h FROM lab
+),
 tau AS (
     SELECT *,
         -- 미래 최초 진입까지 남은 시간(분). 진입이 없으면 NULL.
         -- ROWS UNBOUNDED FOLLOWING — 지평을 자르지 않아야 tau 분포를 볼 수 있고,
         -- 등급 경계는 아래에서 정합니다.
-        (MIN(CASE WHEN entered THEN ep END) OVER (
+        (MIN(CASE WHEN entered_h THEN ep END) OVER (
             PARTITION BY sid ORDER BY ep
             ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) - ep) / 60.0 AS tau_min
-    FROM lab
+    FROM hys
 ),
 cvt AS (
     SELECT *,
         -- 등속직진 베이스라인. DCPA 는 불변이고 TCPA 만 1분에 1분씩 줄어드니
         -- 진입 시점이 결정론적으로 계산됩니다. DCPA 가 이미 조건 밖이면
         -- 영원히 진입하지 않는 것으로 봅니다(NULL).
-        CASE WHEN NOT tcpa_valid OR tcpa_min <= 0 OR dcpa_nm > {a.dc} THEN NULL
+        --
+        -- 유지 상태에는 CV 에도 똑같이 0 을 줍니다. 래칭은 관측만으로 계산되는
+        -- 인과적 상태라 CV 도 쓸 수 있고, 안 주면 베이스라인이 기동 예측 능력과
+        -- 무관한 이유로 불리해져 비교가 무의미해집니다.
+        CASE WHEN entered_h THEN 0.0
+             WHEN NOT tcpa_valid OR tcpa_min <= 0 OR dcpa_nm > {a.dc} THEN NULL
              ELSE GREATEST(tcpa_min - {a.tc}, 0.0) END AS cv_tau
     FROM tau
 )
 SELECT * EXCLUDE (ep, tau_min, cv_tau),
     tau_min::FLOAT AS tau_min,
     cv_tau::FLOAT AS cv_tau,
-    -- G1110 2.3: 세 등급은 같은 위험에 대한 회피 여유의 차이
-    CASE WHEN tau_min IS NULL      THEN 0     -- 진입 없음
-         WHEN tau_min = 0          THEN 3     -- 이미 진입 = not able to avoid
-         WHEN tau_min <= {a.t_req} THEN 2     -- minimum time to avoid
+    -- G1110 2.3: 세 등급은 같은 위험에 대한 회피 여유의 차이.
+    CASE WHEN tau_min IS NULL         THEN 0  -- 진입 없음
+         WHEN tau_min = 0 AND {emg}   THEN 3  -- not able to avoid
+         WHEN tau_min = 0             THEN 2  -- 진입 상태이나 여유 있음
+         WHEN tau_min <= {a.t_req}    THEN 2  -- minimum time to avoid
          WHEN tau_min <= {a.warn_max} THEN 1  -- sufficient space to avoid
          ELSE 0 END::TINYINT AS y_tau,
-    CASE WHEN cv_tau IS NULL      THEN 0
-         WHEN cv_tau = 0          THEN 3
-         WHEN cv_tau <= {a.t_req} THEN 2
-         WHEN cv_tau <= {a.warn_max} THEN 1
+    CASE WHEN cv_tau IS NULL          THEN 0
+         WHEN cv_tau = 0 AND {emg}    THEN 3
+         WHEN cv_tau = 0              THEN 2
+         WHEN cv_tau <= {a.t_req}     THEN 2
+         WHEN cv_tau <= {a.warn_max}  THEN 1
          ELSE 0 END::TINYINT AS cv_ytau
 FROM cvt
 """
@@ -217,6 +269,18 @@ def run_session(con, src: Path, out_dir: Path, a) -> dict | None:
           f"tau중앙 {t[6]}분")
     print(f"  CV(tau)  등급일치 {t[7]:.2f}%  경보재현 {t[8]}%  "
           f"|tau오차| 중앙 {t[9]}분")
+
+    # 라벨 안정성 — 세션당 진입이 몇 번 켜졌다 꺼지는가.
+    k = con.sql(f"""
+        WITH a AS (SELECT sid, entered_h AS e,
+                          LAG(entered_h) OVER (PARTITION BY sid ORDER BY t) pe
+                   FROM {rel}),
+        r AS (SELECT sid, SUM(CASE WHEN e AND (pe IS NULL OR NOT pe) THEN 1 ELSE 0 END) k
+              FROM a GROUP BY sid)
+        SELECT ROUND(AVG(k), 2), MAX(k), SUM(CASE WHEN k >= 4 THEN 1 ELSE 0 END)
+        FROM r WHERE k >= 1
+    """).fetchone()
+    print(f"  진입켜짐  평균 {k[0]}회/세션  최대 {k[1]}회  4회이상 {k[2]:,}세션")
     return {"session": name, "n": n, "sec": sec}
 
 
@@ -240,6 +304,14 @@ def main() -> int:
                    help="Alarm/Warning 경계(분). 관제 개입 소요시간")
     p.add_argument("--warn-max", type=float, default=WARN_MAX,
                    help="Warning 상한(분)")
+    p.add_argument("--hysteresis", action="store_true",
+                   help="진입 래칭. 한 번 진입하면 이탈 조건까지 유지")
+    p.add_argument("--exit-dc", type=float, default=EXIT_DC,
+                   help="히스테리시스 이탈 DCPA(nm)")
+    p.add_argument("--exit-tc", type=float, default=EXIT_TC,
+                   help="히스테리시스 이탈 TCPA(분)")
+    p.add_argument("--emg-tc", type=float, default=None,
+                   help="E 는 TCPA 가 이 값 이하일 때만. 생략하면 진입 상태 전체가 E")
     p.add_argument("--memory", default="8GB")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
@@ -265,6 +337,9 @@ def main() -> int:
           f"A: {a.alm[0]}/{a.alm[1]}  W: {a.wrn[0]}/{a.wrn[1]}   평활 ±{a.smooth}s")
     print(f"tau라벨  진입: DCPA<={a.dc}nm & 0<TCPA<={a.tc}분   "
           f"A/W 경계 {a.t_req}분   W 상한 {a.warn_max}분")
+    print("히스테리시스  " + (f"켬 — 이탈: DCPA>{a.exit_dc}nm 또는 TCPA>{a.exit_tc}분"
+                              if a.hysteresis else "끔")
+          + (f"   E 기준: TCPA<={a.emg_tc}분" if a.emg_tc else "   E 기준: 진입 상태 전체"))
 
     tot = 0
     for t in targets:
