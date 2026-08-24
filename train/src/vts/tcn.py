@@ -260,6 +260,33 @@ def cut(p: np.ndarray, th: np.ndarray) -> np.ndarray:
     return np.searchsorted(th, p).astype(np.int8)
 
 
+def sel_miss(p: np.ndarray, y: np.ndarray) -> float:
+    """경보율을 실제와 맞췄을 때의 누락률 — 에폭 선택용 지표.
+
+    기존 선택 기준은 검증 MAE 였습니다. 평시가 80% 라 MAE 는 사실상 평시
+    성능이고, 경보 구간을 더 잘 잡지만 평시에서 미세하게 손해 보는 에폭이
+    버려집니다. 실제로 B/C 학습에서 채택 에폭과 탈락 에폭의 MAE 차이가
+    0.001 수준이었는데, 그 차이가 누락률에서 뭘 뜻하는지는 확인된 적이
+    없었습니다.
+
+    여기서는 "실제 경보 건수만큼만 경보를 낸다"고 강제한 뒤 몇 건을
+    놓치는지 셉니다. 점수의 순위만 쓰므로 임계를 따로 정할 필요가 없고,
+    경보율을 0.5/1/2 배로 바꿔가며 평균해 특정 운용점에 치우치지 않습니다.
+
+    낮을수록 좋습니다(MAE 와 방향이 같아 조기종료 로직을 그대로 씁니다).
+    """
+    p, y = np.asarray(p).ravel(), np.asarray(y).ravel()
+    al = y > 0
+    if not al.any():
+        return 1.0
+    q = float(al.mean())
+    out = []
+    for k in (0.5, 1.0, 2.0):
+        th = np.quantile(p, 1.0 - min(q * k, 1.0))
+        out.append(float((p[al] < th).mean()))
+    return float(np.mean(out))
+
+
 def macro_f1(y: np.ndarray, g: np.ndarray) -> float:
     f = []
     for k in range(4):
@@ -352,6 +379,16 @@ def main() -> int:
                     help="순서형 경계별 양성 가중치. 상위 경계일수록 희소")
     ap.add_argument("--eval-only", action="store_true")
     ap.add_argument("--ckpt", default=None)
+    ap.add_argument("--class-weight", type=float, nargs=4, default=None,
+                    metavar=("평시", "W", "A", "E"),
+                    help="등급별 손실 가중. 기본 없음(=전부 1). 회귀 경로 전용")
+    ap.add_argument("--asym", type=float, nargs=2, default=None,
+                    metavar=("과소", "과대"),
+                    help="예측이 정답보다 낮을 때/높을 때 손실 가중. 기본 없음"
+                         "(=1:1 대칭). --class-weight 와 함께 곱해서 씀. 회귀 경로 전용")
+    ap.add_argument("--select", choices=["mae", "miss"], default="mae",
+                    help="에폭 선택 기준. mae 는 평시 80%% 에 지배되므로 "
+                         "miss(경보율 맞춘 누락률) 권장. 기본값은 기존 재현용")
     a = ap.parse_args()
 
     ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
@@ -367,6 +404,20 @@ def main() -> int:
     tau_reg = a.target == "tau"
     if tau_reg and a.label != "ytau":
         print("[error] --target tau 는 --label ytau 에서만", file=sys.stderr)
+        return 1
+    # miss 는 등급 라벨(0~3) 위에서만 정의됩니다. 다른 경로에서 NaN 이 되면
+    # "vl < best" 가 늘 거짓이라 체크포인트가 조용히 안 남습니다.
+    if a.select == "miss" and (a.label != "ytau" or tau_reg or a.ordinal):
+        print("[error] --select miss 는 --label ytau 회귀에서만 "
+              "(--target tau / --ordinal 과 함께 못 씁니다)", file=sys.stderr)
+        return 1
+    # 가중은 y 를 등급 인덱스로 씁니다. tau 회귀의 y 는 연속량(u)이라 무의미하고,
+    # ordinal 은 pos_weight 가 따로 있습니다.
+    if a.class_weight and (a.label != "ytau" or tau_reg or a.ordinal):
+        print("[error] --class-weight 는 --label ytau 회귀에서만", file=sys.stderr)
+        return 1
+    if a.asym and (a.label != "ytau" or tau_reg or a.ordinal):
+        print("[error] --asym 은 --label ytau 회귀에서만", file=sys.stderr)
         return 1
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(0); np.random.seed(0)
@@ -418,6 +469,16 @@ def main() -> int:
     dl_tr = DataLoader(tr_ds, a.batch, shuffle=True, drop_last=True, **dlk)
     dl_va = DataLoader(va_ds, a.batch * 2, **dlk)
 
+    cw = (torch.tensor(a.class_weight, device=dev, dtype=torch.float32)
+          if a.class_weight else None)
+    if cw is not None:
+        print(f"등급 가중  평시 {cw[0]:.2f}  W {cw[1]:.2f}  "
+              f"A {cw[2]:.2f}  E {cw[3]:.2f}")
+    aw = (torch.tensor(a.asym, device=dev, dtype=torch.float32)
+          if a.asym else None)
+    if aw is not None:
+        print(f"비대칭 가중  과소 {aw[0]:.2f}  과대 {aw[1]:.2f}")
+
     if not a.eval_only:
         opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
         sch = torch.optim.lr_scheduler.OneCycleLR(
@@ -430,9 +491,40 @@ def main() -> int:
                 y = y.to(dev, non_blocking=True)
                 with amp_ctx(dev, amp):
                     o = model(x, s.to(dev, non_blocking=True))
-                    loss = (F.binary_cross_entropy_with_logits(
-                                o, to_binary(y), pos_weight=pw)
-                            if a.ordinal else F.smooth_l1_loss(o, y))
+                    if a.ordinal:
+                        loss = F.binary_cross_entropy_with_logits(
+                            o, to_binary(y), pos_weight=pw)
+                    elif cw is None and aw is None:
+                        loss = F.smooth_l1_loss(o, y)
+                    else:
+                        # 등급별 가중(cw) — 평시가 83.5% 라 가중이 없으면 예측이
+                        # 0 쪽으로 끌려갑니다(Warning 목표 1 의 예측 중앙값이
+                        # 0.36 까지 눌림). 실측 결과 수축은 폈지만 순위분리력은
+                        # 안 좋아져 재현율 개선은 못 얻었습니다 — 임계 조정으로도
+                        # 만들 수 있는 효과였다는 뜻입니다.
+                        #
+                        # 비대칭 가중(aw) — cw 와 다른 축입니다. "어느 등급인가"가
+                        # 아니라 "어느 방향으로 틀렸는가" 를 봅니다. 과소예측
+                        # (o<y) 은 임계 이후 누락으로, 과대예측(o>y) 은 오경보로
+                        # 이어지므로 원칙적으로 더 맞는 축입니다.
+                        #
+                        # 다만 한계가 있습니다 — y=0(평시) 인데 DCPA 가 실제로
+                        # 0.5nm 안까지 붙었던 "니어미스" 프레임은 과대예측이
+                        # 아니라 회피기동으로 라벨이 사후에 0 이 된 경우일
+                        # 수 있는데, 이 손실은 그 구분을 못 합니다. 원거리
+                        # 프레임과 니어미스 프레임을 똑같이 "과대예측=나쁨"
+                        # 으로 벌합니다. sign(o-y) 는 detach — 가중치는 어느
+                        # 방향인지만 보고, 그 자체가 그래디언트 경로가 되면
+                        # 안 됩니다(가중치를 통한 우회 경로로 손실이 왜곡되지
+                        # 않도록 — huber 항의 매끄러운 미분만 남깁니다).
+                        w = torch.ones_like(y)
+                        if cw is not None:
+                            w = w * cw[y.long().clamp(0, 3)]
+                        if aw is not None:
+                            under = (o.detach() - y) < 0
+                            w = w * torch.where(under, aw[0], aw[1])
+                        loss = (F.smooth_l1_loss(o, y, reduction="none")
+                                * w).mean()
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -441,9 +533,16 @@ def main() -> int:
             P, Y, _ = infer(model, dl_va, mu, sd, dev, amp)
             G = (np.stack([ord_to_grade(P[:, i]) for i in range(len(hs))], 1)
                  if a.ordinal else P)
-            vl = float(np.abs(G - Y).mean())
-            print(f"  ep{ep:>3}  train {tot / n:.5f}  valid MAE {vl:.5f}  "
-                  f"{time.time() - t0:.0f}s")
+            mae = float(np.abs(G - Y).mean())
+            # 두 기준을 항상 함께 찍습니다. 어느 에폭에서 둘이 엇갈리는지
+            # 로그만 보고도 알 수 있어야 선택 기준 변경을 검증할 수 있습니다.
+            ms = (sel_miss(P[:, 0], Y[:, 0])
+                  if (a.label == "ytau" and not tau_reg and not a.ordinal)
+                  else float("nan"))
+            vl = ms if a.select == "miss" else mae
+            print(f"  ep{ep:>3}  train {tot / n:.5f}  valid MAE {mae:.5f}  "
+                  f"누락 {ms:.5f}  {time.time() - t0:.0f}s"
+                  + ("  <-선택기준" if a.select == "miss" else ""))
             if vl < best - 1e-5:
                 best, bad = vl, 0
                 # compile 하면 키에 _orig_mod. 가 붙습니다. 벗겨서 저장해야
