@@ -39,7 +39,8 @@ def chk(cond: bool, msg: str, detail: str = "") -> bool:
     return cond
 
 
-def verify(con, name: str, ds: Path, lab: Path, spec: dict, n_smp: int) -> bool:
+def verify(con, name: str, ds: Path, lab: Path, pairs: Path, spec: dict,
+           n_smp: int) -> bool:
     d = ds / name
     lp = lab / name / f"{name}_labels.parquet"
     if not d.exists() or not lp.exists():
@@ -100,9 +101,27 @@ def verify(con, name: str, ds: Path, lab: Path, spec: dict, n_smp: int) -> bool:
     """).df()
     Lm = {(r.sid, r.ep): r for r in L.itertuples()}
 
+    # 완충지대(6~8해리, sid 없음) 대조용. sid 문자열 규약(ship_a|ship_b|k)에서
+    # 선박쌍을 파싱해 그 쌍만 data/pairs 에서 끌어옵니다 — 라벨 없는 과거
+    # 구간(is_buf)도 C/G 체크가 실제로 검증할 수 있게 하기 위함입니다.
+    ship_pairs = sorted({tuple(s.split("|")[:2]) for s in sids})
+    pp = pairs / name
+    if ship_pairs and pp.exists() and any(pp.glob("*.parquet")):
+        vals = ",".join(f"('{a}','{b}')" for a, b in ship_pairs)
+        P = con.sql(f"""
+            SELECT p.ship_a, p.ship_b, epoch(p.t)::BIGINT AS ep, p.rng_nm
+            FROM read_parquet('{pp}/*.parquet') p
+            JOIN (VALUES {vals}) AS sp(sa, sb)
+              ON p.ship_a = sp.sa AND p.ship_b = sp.sb
+        """).df()
+        Pm = {(r.ship_a, r.ship_b, r.ep): r.rng_nm for r in P.itertuples()}
+    else:
+        Pm = {}
+
     e_time = e_val = e_lab = e_filt = 0
     for i in idx:
         sid, ep = M.sid[i], int(M.ep[i])
+        pa, pb, _ = sid.split("|")
         r = Lm.get((sid, ep))
         if r is None:
             e_time += 1
@@ -110,18 +129,26 @@ def verify(con, name: str, ds: Path, lab: Path, spec: dict, n_smp: int) -> bool:
         # C: 마지막 스텝이 기준시각의 값인가 (rng 로 대조)
         if abs(float(X[i, -1, fi["rng_nm"]]) - r.rng_nm) > 0.02:
             e_val += 1
-        # C: 첫 스텝이 t-k분 인가
+        # C: 첫 스텝이 t-k분 인가. 세션(labels) 안에 없으면 완충지대(pairs)
+        # 에서 같은 시각을 찾아 대조 — 둘 다 없을 때만 스킵.
         r0 = Lm.get((sid, ep - (T - 1) * GRID))
-        if r0 is not None and float(X[i, 0, fi["present"]]) > 0.5:
-            if abs(float(X[i, 0, fi["rng_nm"]]) - r0.rng_nm) > 0.02:
+        r0_rng = r0.rng_nm if r0 is not None else Pm.get(
+            (pa, pb, ep - (T - 1) * GRID))
+        if r0_rng is not None and float(X[i, 0, fi["present"]]) > 0.5:
+            if abs(float(X[i, 0, fi["rng_nm"]]) - r0_rng) > 0.02:
                 e_time += 1
         # E: 라벨 일치
         for k, h in enumerate(hs):
             if int(Y[i, k]) != int(getattr(r, f"y_h{h}")):
                 e_lab += 1
                 break
-        # G: 필터 조건
-        if r.hist_sec < spec["k_min"] * 60 or r.future_sec < max(hs) * 60:
+        # G: 필터 조건. hist_sec>=k*60 대신, T스텝 중 라벨(Lm) 또는 완충지대
+        # (Pm)로 실제 채워진 비율이 min_fill 이상인지 직접 재계산합니다 —
+        # dataset.py(process_sid)가 실제로 지키는 계약과 독립적으로 대조.
+        n_present = sum(
+            1 for kk in range(T)
+            if (sid, ep - kk * GRID) in Lm or (pa, pb, ep - kk * GRID) in Pm)
+        if n_present / T < spec.get("min_fill", 0.8) or r.future_sec < max(hs) * 60:
             e_filt += 1
 
     n = len(idx)
@@ -166,12 +193,17 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("sessions", nargs="*")
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
+    ap.add_argument("--dataset", default=None, help="기본: <data-dir>/dataset")
+    ap.add_argument("--labels", default=None, help="기본: <data-dir>/labels")
+    ap.add_argument("--pairs-dir", default=None, help="완충지대 대조용. 기본: <data-dir>/pairs")
     ap.add_argument("--samples", type=int, default=500, help="세션당 대조 표본 수")
     ap.add_argument("--memory", default="16GB")
     a = ap.parse_args()
 
     dd = Path(a.data_dir)
-    ds, lab = dd / "dataset", dd / "labels"
+    ds = Path(a.dataset) if a.dataset else dd / "dataset"
+    lab = Path(a.labels) if a.labels else dd / "labels"
+    pairs = Path(a.pairs_dir) if a.pairs_dir else dd / "pairs"
     if not (ds / "spec.json").exists():
         print(f"[error] {ds}/spec.json 없음", file=sys.stderr)
         return 1
@@ -181,12 +213,13 @@ def main() -> int:
     con = duckdb.connect()
     con.execute(f"SET memory_limit='{a.memory}'")
     print(f"spec: k={spec['k_min']}분 T={spec['T']} stride={spec['stride_sec']}초 "
-          f"H={spec['horizons']}")
+          f"H={spec['horizons']}"
+          + (f"  완충지대 {spec['buffer']['sec']}초" if spec.get("buffer", {}).get("enabled") else ""))
 
     allok = True
     for n in names:
         try:
-            allok &= verify(con, n, ds, lab, spec, a.samples)
+            allok &= verify(con, n, ds, lab, pairs, spec, a.samples)
         except Exception as e:  # noqa: BLE001
             print(f"[error] {n}: {e}", file=sys.stderr)
             allok = False

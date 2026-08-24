@@ -70,43 +70,80 @@ LOA_LOG_SCALE = 6.0
 LB_SCALE = 10.0     # 길이/너비. 예인선 3, 어선 4~5, 컨테이너선 7 → 0.3~0.7
 
 
-def load_sql(lab: str, grid: str, risk: str | None, specs: str | None) -> str:
+def load_sql(lab: str, grid: str, risk: str | None, specs: str | None,
+              pairs: str | None = None, buf_sec: int = 0) -> str:
     """라벨에 양쪽 선박 상태(sog/cog)·위험도·제원을 붙여 sid/시각 순으로.
 
     risk / specs 는 LEFT JOIN 입니다. 길이를 모르는 선박(v2.1 의 13%)도
     학습에서 빼지 않고 해당 피처만 0 으로 둡니다 — 제외하면 소형선 위험
     상황이 통째로 사라집니다.
+
+    pairs 를 주면 각 sid 진입(6nm) 이전 buf_sec 초를 8nm 전 구간 페어
+    프레임(data/pairs, sid 없음)에서 끌어와 컨텍스트로만 붙입니다
+    (is_buf=TRUE). 라벨 컬럼은 자동으로 NULL 이 되고, process_sid() 가
+    is_buf 행을 기준시각 후보로 절대 뽑지 않으므로 세션·라벨 정의는
+    건드리지 않습니다 — 입력 시퀀스의 과거 방향만 넓어집니다.
     """
     rsel = ("r.risk_a, r.risk_b" if risk else "NULL::FLOAT AS risk_a, NULL::FLOAT AS risk_b")
-    rjoin = (f"LEFT JOIN read_parquet('{risk}') r ON r.sid = l.sid AND r.t = l.t"
+    rjoin = (f"LEFT JOIN read_parquet('{risk}') r ON r.sid = combined.sid AND r.t = combined.t"
              if risk else "")
     ssel = ("sa.loa AS loa_a, sa.beam AS beam_a, sb.loa AS loa_b, sb.beam AS beam_b"
             if specs else
             "NULL::DOUBLE AS loa_a, NULL::DOUBLE AS beam_a, "
             "NULL::DOUBLE AS loa_b, NULL::DOUBLE AS beam_b")
-    sjoin = (f"LEFT JOIN read_parquet('{specs}') sa ON sa.ship_code = l.ship_a\n"
-             f"LEFT JOIN read_parquet('{specs}') sb ON sb.ship_code = l.ship_b"
+    sjoin = (f"LEFT JOIN read_parquet('{specs}') sa ON sa.ship_code = combined.ship_a\n"
+             f"LEFT JOIN read_parquet('{specs}') sb ON sb.ship_code = combined.ship_b"
              if specs else "")
+    buf_cte = ""
+    buf_union = ""
+    if pairs:
+        # (ship_a,ship_b) 동등조건 + 시간범위를 일반 JOIN 으로 걸면, 같은
+        # 선박쌍이 세션 내내 여러 번 재조우(sid)한 경우 pairs 의 한 행이
+        # 그 쌍의 모든 sid 후보와 매치를 시도해 팬아웃이 폭발합니다(실측
+        # session_2 에서 한 쌍이 88개 sid — 디스크 spill로 실패 확인).
+        # ASOF JOIN 은 각 pairs 행을 "그 시각 이후 가장 가까운 sid_start"
+        # 딱 하나에만 매칭해 팬아웃이 없습니다.
+        buf_cte = f""",
+bounds AS (          -- sid 당 1행. 세션(라벨) 자신의 시작 시각
+    SELECT sid, ship_a, ship_b, MIN(t) AS sid_start
+    FROM lab GROUP BY 1, 2, 3
+),
+buf AS (              -- 진입 이전 buf_sec 초, 8nm 원천에서(라벨 없음)
+    SELECT p.*, b.sid, TRUE AS is_buf
+    FROM read_parquet('{pairs}') p
+    ASOF JOIN bounds b
+      ON p.ship_a = b.ship_a AND p.ship_b = b.ship_b AND p.t <= b.sid_start
+    WHERE p.t >= b.sid_start - INTERVAL '{buf_sec} seconds'
+      AND p.t <  b.sid_start
+)"""
+        buf_union = "\n    UNION ALL BY NAME\n    SELECT * FROM buf"
     return f"""
-SELECT l.sid, l.ship_a, l.ship_b, epoch(l.t)::BIGINT AS ep,
-       l.rng_nm, l.dcpa_nm, l.tcpa_raw, l.range_rate, l.rel_speed,
-       l.tcpa_valid, l.brg_rel_ab, l.hdg_rel_ab, l.brg_rel_ba, l.hdg_rel_ba,
-       l.bsec_ab, l.hsec_ab, l.ecm_ab, l.bsec_ba, l.hsec_ba, l.ecm_ba,
-       l.interp_a, l.interp_b, l.gap_max,
-       l.y_h3, l.y_h5, l.y_h10, l.y_h15,
-       l.cv_h3, l.cv_h5, l.cv_h10, l.cv_h15,
-       l.y_tau, l.tau_min, l.cv_ytau, l.cv_tau,
-       l.hist_sec, l.future_sec,
+WITH lab AS (
+    SELECT *, FALSE AS is_buf FROM read_parquet('{lab}')
+){buf_cte},
+combined AS (
+    SELECT * FROM lab{buf_union}
+)
+SELECT combined.sid, combined.ship_a, combined.ship_b,
+       epoch(combined.t)::BIGINT AS ep, combined.is_buf,
+       combined.rng_nm, combined.dcpa_nm, combined.tcpa_raw, combined.range_rate, combined.rel_speed,
+       combined.tcpa_valid, combined.brg_rel_ab, combined.hdg_rel_ab, combined.brg_rel_ba, combined.hdg_rel_ba,
+       combined.bsec_ab, combined.hsec_ab, combined.ecm_ab, combined.bsec_ba, combined.hsec_ba, combined.ecm_ba,
+       combined.interp_a, combined.interp_b, combined.gap_max,
+       combined.y_h3, combined.y_h5, combined.y_h10, combined.y_h15,
+       combined.cv_h3, combined.cv_h5, combined.cv_h10, combined.cv_h15,
+       combined.y_tau, combined.tau_min, combined.cv_ytau, combined.cv_tau,
+       combined.hist_sec, combined.future_sec,
        ga.sog AS sog_a, ga.cog AS cog_a,
        gb.sog AS sog_b, gb.cog AS cog_b,
        {rsel},
        {ssel}
-FROM read_parquet('{lab}') l
-JOIN read_parquet('{grid}') ga ON ga.SHIP_CODE = l.ship_a AND ga.t = l.t
-JOIN read_parquet('{grid}') gb ON gb.SHIP_CODE = l.ship_b AND gb.t = l.t
+FROM combined
+JOIN read_parquet('{grid}') ga ON ga.SHIP_CODE = combined.ship_a AND ga.t = combined.t
+JOIN read_parquet('{grid}') gb ON gb.SHIP_CODE = combined.ship_b AND gb.t = combined.t
 {rjoin}
 {sjoin}
-ORDER BY l.sid, ep
+ORDER BY combined.sid, ep
 """
 
 
@@ -146,10 +183,16 @@ def build_seq(d: pd.DataFrame, own_is_a: bool, T: int) -> np.ndarray:
 
 
 def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
-    """한 sid에서 기준시각을 stride 간격으로 뽑아 윈도우 생성."""
+    """한 sid에서 기준시각을 stride 간격으로 뽑아 윈도우 생성.
+
+    d 에는 sid 진입 이전 완충지대 프레임(is_buf=True, data/pairs 원본, 라벨
+    없음)이 섞여 있을 수 있습니다. 입력 시퀀스(buf 배열)를 채우는 데는 그대로
+    쓰지만, 기준시각 후보(sel)는 반드시 세션 자신의 라벨 프레임(is_buf=False)
+    중에서만 고릅니다 — 라벨 정의는 손대지 않습니다.
+    """
     T = a.k * 60 // GRID_SEC
     ep = d["ep"].to_numpy()
-    idx = (ep - ep[0]) // GRID_SEC          # 10초 격자 인덱스
+    idx = (ep - ep[0]) // GRID_SEC          # 10초 격자 인덱스 (버퍼가 있으면 원점이 앞당겨짐)
     full = int(idx[-1]) + 1
     if full < T:
         return None
@@ -159,15 +202,28 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
     buf = np.zeros((full, len(SEQ_FEATS)), dtype=np.float32)
     buf[idx] = raw
 
-    # 기준시각 후보: 이력 k분 + 라벨 지평 확보
+    # 기준시각 후보: 버퍼 프레임 제외 + 라벨 지평 확보.
+    # (예전엔 hist_sec>=k*60 도 요구했지만 그건 "세션 자체 이력만으로 k분을
+    #  채울 수 있는가"였습니다. 이제 과거 방향은 버퍼가 메울 수 있으므로 뺐고,
+    #  실제로 k분이 다 채워졌는지는 아래 min_fill 이 대신 검사합니다.)
+    is_buf = d["is_buf"].to_numpy(dtype=bool)
+    future_sec = d["future_sec"].to_numpy()
+    hist_sec = d["hist_sec"].to_numpy()
     need_future = max(a.horizons) * 60
-    ok = (d["hist_sec"].to_numpy() >= a.k * 60) & \
-         (d["future_sec"].to_numpy() >= need_future)
+    ok = ~is_buf
+    ok[ok] &= future_sec[ok] >= need_future
     step = a.stride // GRID_SEC
     sel = np.flatnonzero(ok)
     if len(sel) == 0:
         return None
-    sel = sel[(idx[sel] - idx[sel][0]) % step == 0]
+    # stride 위상 기준점. hist_sec>=k*60 을 만족하는 후보가 있으면(=버퍼가
+    # 없어도 성립하던 예전 기준) 그걸 쓰고, 없으면(버퍼 덕에만 살아난 세션)
+    # sel[0] 을 씁니다 — 결측이 있는 세션은 위상에 따라 min_fill 통과 여부가
+    # 갈리므로, 버퍼가 실제로 안 쓰인 sid 는 이렇게 해야 예전과 완전히 같은
+    # 위상이 되어 회귀가 생기지 않습니다(session_2 실측으로 확인).
+    old_ok = ok & (hist_sec >= a.k * 60)
+    phase = idx[np.flatnonzero(old_ok)[0]] if old_ok.any() else idx[sel[0]]
+    sel = sel[(idx[sel] - phase) % step == 0]
     sel = sel[idx[sel] >= T - 1]
     if len(sel) == 0:
         return None
@@ -235,9 +291,15 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
 
     risk = Path(a.risk_dir) / name / f"{name}_risk.parquet"
     specs = Path(a.specs)
+    pairs_dir = Path(a.pairs_dir) / name
+    has_pairs = (not a.no_buffer) and pairs_dir.exists() \
+        and any(pairs_dir.glob("*.parquet"))
+    buf_sec = (a.k * 60 // GRID_SEC - 1) * GRID_SEC
     df = con.sql(load_sql(str(lab), str(grid),
                           str(risk) if risk.exists() else None,
-                          str(specs) if specs.exists() else None)).df()
+                          str(specs) if specs.exists() else None,
+                          str(pairs_dir / "*.parquet") if has_pairs else None,
+                          buf_sec)).df()
     if len(df) == 0:
         return None
 
@@ -245,7 +307,9 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
     # 아닙니다. 섞어서 학습하면 loa=0 이 "이 샘플은 2024년 9월 이후"라는
     # 신호가 되어, 제원의 기여와 시기의 기여를 분리할 수 없습니다.
     # loa 는 선박 속성이라 sid 안에서 일정하므로 조우가 중간에 잘리지 않습니다.
-    n_all = len(df)
+    # n_all/n_kept 는 세션 프레임만 셉니다(버퍼 프레임은 빼고) — 완충지대
+    # 도입 전후로 이 로그가 계속 비교 가능하도록.
+    n_all = int((~df["is_buf"]).sum())
     if not a.allow_missing_specs:
         df = df[df["loa_a"].notna() & df["loa_b"].notna()]
         if len(df) == 0:
@@ -302,9 +366,13 @@ def run_session(con, name: str, in_dir: Path, grid_dir: Path,
     print(f"  CV    등급일치 {100 * (YT[:, 0] == YT[:, 1]).mean():5.2f}%   "
           f"경보재현 {100 * ((YT[:, 0] > 0) & (YT[:, 1] > 0)).sum() / max((YT[:, 0] > 0).sum(), 1):5.2f}%   "
           f"|오차| 중앙 {np.median(np.abs(TAU[both, 1] - TAU[both, 0])) if both.any() else -1:.2f}분")
-    print(f"  제원   프레임 {n_all:,} -> {len(df):,} "
-          f"(제원미상 {100 * (1 - len(df) / n_all):.1f}% 제외)   "
+    n_kept = int((~df["is_buf"]).sum())
+    print(f"  제원   프레임 {n_all:,} -> {n_kept:,} "
+          f"(제원미상 {100 * (1 - n_kept / n_all):.1f}% 제외)   "
           f"샘플 loa 결측 {100 * (S[:, lo_i] == 0).mean():.1f}%")
+    if has_pairs:
+        print(f"  완충지대  {buf_sec}초 ({pairs_dir})   "
+              f"버퍼 프레임 {int(df['is_buf'].sum()):,}")
     return {"session": name, "n": len(X), "sec": sec}
 
 
@@ -322,16 +390,26 @@ def main() -> int:
                    help="기본: <data-dir>/static/ship_specs.parquet")
     p.add_argument("--allow-missing-specs", action="store_true",
                    help="제원 미상 선박이 낀 조우도 포함 (기본: 제외)")
+    p.add_argument("--labels-dir", default=None, help="기본: <data-dir>/labels")
+    p.add_argument("--grid-dir", default=None, help="기본: <data-dir>/grid")
+    p.add_argument("--pairs-dir", default=None,
+                   help="완충지대(세션 진입 이전) 컨텍스트 소스. "
+                        "기본: <data-dir>/pairs")
+    p.add_argument("--no-buffer", action="store_true",
+                   help="완충지대를 쓰지 않고 예전과 동일하게 동작")
     p.add_argument("--memory", default="32GB")
     a = p.parse_args()
 
     data_dir = Path(a.data_dir)
-    in_dir, grid_dir = data_dir / "labels", data_dir / "grid"
+    in_dir = Path(a.labels_dir) if a.labels_dir else data_dir / "labels"
+    grid_dir = Path(a.grid_dir) if a.grid_dir else data_dir / "grid"
     out_dir = Path(a.out_dir) if a.out_dir else data_dir / "dataset"
     if a.risk_dir is None:
         a.risk_dir = str(data_dir / "risk")
     if a.specs is None:
         a.specs = str(data_dir / "static" / "ship_specs.parquet")
+    if a.pairs_dir is None:
+        a.pairs_dir = str(data_dir / "pairs")
     if not in_dir.exists():
         print(f"[error] {in_dir} 없음. label 먼저 실행하세요.", file=sys.stderr)
         return 1
@@ -344,8 +422,11 @@ def main() -> int:
     con.execute(f"SET memory_limit='{a.memory}'")
     con.execute("SET preserve_insertion_order=false")
 
+    buf_sec = (a.k * 60 // GRID_SEC - 1) * GRID_SEC
     print(f"k={a.k}분({a.k * 60 // GRID_SEC}스텝)  stride={a.stride}초  "
-          f"H={a.horizons}  min_fill={a.min_fill}  TCPA=원본(클리핑 없음)")
+          f"H={a.horizons}  min_fill={a.min_fill}  TCPA=원본(클리핑 없음)  "
+          + ("완충지대 미사용" if a.no_buffer
+             else f"완충지대 {buf_sec}초 ({a.pairs_dir})"))
 
     tot = 0
     for n in names:
@@ -372,6 +453,8 @@ def main() -> int:
         "loa_log_scale": LOA_LOG_SCALE, "lb_scale": LB_SCALE,
         "specs_src": a.specs, "risk_dir": a.risk_dir,
         "require_specs": not a.allow_missing_specs,
+        "buffer": {"enabled": not a.no_buffer, "sec": buf_sec,
+                   "pairs_dir": a.pairs_dir},
     }, ensure_ascii=False, indent=2))
     print(f"\n{'=' * 74}\n  합계 {tot:,} 샘플\n{'=' * 74}")
     return 0
