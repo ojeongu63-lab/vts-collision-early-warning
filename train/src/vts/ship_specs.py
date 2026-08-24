@@ -35,7 +35,7 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC_DIR = Path.home() / "ship_mmsi"
+SRC_DIR = ROOT / "ship_mmsi"     # 원천 xlsx. --src-dir 로 바꿀 수 있습니다
 
 # 세션 -> 매핑 테이블 버전. 코드 자릿수와 1:1 로 대응합니다.
 V17_SESSIONS = range(1, 11)   # 8자리 코드
