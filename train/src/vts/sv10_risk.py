@@ -22,6 +22,17 @@ SV10 은 조우쌍을 사전에 식별하지 않고 실시간 동적정보에 �
 여러 배로 잡혀 위험도가 왜곡됩니다. 값을 지어내는 대신 비운 뒤 `risk_valid`
 로 표시합니다.
 
+**TCPA 는 부호를 살려서 넣습니다.** 명세서 표는 접근 중 사례만 담고 있어
+최근접을 지난 쌍의 처리는 우리가 정해야 합니다. pairing 이 저장하는
+`tcpa_min`/`tcpa_raw` 는 음수를 0 으로 눌러 두는데, 그 0 을 그대로 쓰면 a2 항이
+사라져 **멀어지는 쌍이 다가오는 쌍보다 위험하게** 나옵니다(실측 0.5nm 미만
+구간 중앙값 이격 0.5124 vs 접근 0.4603, 상대운동 없음 0.8271). 부호를 복원해
+넣으면 접근 0.4603 > 통과 0.3915 > 정지 0.2123 로 순서가 바로잡히고, 접근
+구간의 값은 그대로입니다(최대차 1.3e-07 — 명세서 대조 그대로 통과).
+
+`cpa_state` 로 접근(A)/통과(B)/상대운동없음(C) 을 명시합니다. C 는 복원값이
+수치적으로 불안정해 위험도를 내지 않습니다.
+
 출력
     data/risk/session_N/session_N_risk.parquet   (frames 와 1:1, sid+t 로 조인)
 
@@ -61,20 +72,48 @@ CREATE OR REPLACE MACRO sv10_risk(loa, sog, dcpa, tcpa, dist) AS
     END
 """
 
-SQL = """
-WITH g AS (SELECT SHIP_CODE, t, sog FROM read_parquet({grid})),
+# 공식은 TCPA 를 "최근접까지 남은 시간"으로 씁니다. 그런데 pairing 은 최근접을
+# 이미 지난 쌍의 음수 TCPA 를 0 으로 눌러 저장합니다(tcpa_raw = max(tcpa_s, 0)).
+# 그 0 이 a2 항을 통째로 지워 분모를 줄이므로, 멀어지는 쌍이 다가오는 쌍보다
+# 위험하게 나옵니다 — 실측에서 0.5nm 미만 구간 위험도 중앙값이 이격 0.5124
+# vs 접근 0.4603 으로 역전돼 있었고, 상대운동이 없는 쌍은 0.8271 로 최고였습니다.
+#
+# 부호는 저장된 컬럼만으로 정확히 복원됩니다. tcpa_s = -dot/|v|^2 이고
+# dot = range_rate * rng, |v| = rel_speed 이므로:
+#
+#     tcpa_signed = -(range_rate * rng_m) / rel_speed^2
+#
+# 접근 구간에서 tcpa_raw 와 일치함을 확인했습니다(최대차 1.3e-07).
+#
+# 상대운동이 없는 쌍(tcpa_valid=false, rel_speed<1m/s)은 rel_speed^2 로 나누는
+# 순간 값이 폭주해 쓸 수 없습니다 — 복원값이 p1 -618분 / p99 +629분, 프레임 간
+# 변동 중앙값이 32.7분입니다(접근 구간은 0.8분). 위험도를 내지 않습니다.
+TCPA_SIGNED = f"""
+    CASE WHEN NOT f.tcpa_valid THEN NULL
+         WHEN f.tcpa_min > 0 THEN f.tcpa_raw
+         ELSE -(f.range_rate * f.rng_nm * {NM_M})
+              / (f.rel_speed * f.rel_speed) / 60.0 END"""
+
+SQL = f"""
+WITH g AS (SELECT SHIP_CODE, t, sog FROM read_parquet({{grid}})),
 j AS (
     SELECT f.sid, f.t, f.ship_a, f.ship_b, f.tcpa_valid,
            sa.loa AS loa_a, sb.loa AS loa_b,
-           sv10_risk(sa.loa, ga.sog, f.dcpa_nm, f.tcpa_min, f.rng_nm) AS risk_a,
-           sv10_risk(sb.loa, gb.sog, f.dcpa_nm, f.tcpa_min, f.rng_nm) AS risk_b
-    FROM read_parquet('{frames}') f
+           -- 접근 A / 통과 B / 상대운동없음 C. 하류에서 0 을 유효값으로
+           -- 오독하지 않도록 상태를 명시적으로 남깁니다.
+           CASE WHEN NOT f.tcpa_valid THEN 'C'
+                WHEN f.tcpa_min > 0 THEN 'A' ELSE 'B' END AS cpa_state,
+           {TCPA_SIGNED} AS tcpa_signed,
+           sv10_risk(sa.loa, ga.sog, f.dcpa_nm, {TCPA_SIGNED}, f.rng_nm) AS risk_a,
+           sv10_risk(sb.loa, gb.sog, f.dcpa_nm, {TCPA_SIGNED}, f.rng_nm) AS risk_b
+    FROM read_parquet('{{frames}}') f
     JOIN g ga ON ga.SHIP_CODE = f.ship_a AND ga.t = f.t
     JOIN g gb ON gb.SHIP_CODE = f.ship_b AND gb.t = f.t
     LEFT JOIN ships sa ON sa.ship_code = f.ship_a
     LEFT JOIN ships sb ON sb.ship_code = f.ship_b
 )
-SELECT sid, t, ship_a, ship_b,
+SELECT sid, t, ship_a, ship_b, cpa_state,
+       tcpa_signed::FLOAT AS tcpa_signed,
        loa_a::FLOAT AS loa_a, loa_b::FLOAT AS loa_b,
        risk_a::FLOAT AS risk_a, risk_b::FLOAT AS risk_b,
        -- 한쪽이라도 길이를 모르면 쌍의 최대 위험도를 특정할 수 없음
@@ -226,6 +265,11 @@ def main() -> int:
     p.add_argument("sessions", nargs="*", help="예: session_9 (기본: 전체)")
     p.add_argument("--data-dir", default=str(ROOT / "data"))
     p.add_argument("--ships", default=None, help="기본: <data-dir>/static/ship_specs.parquet")
+    p.add_argument("--sessions-dir", default=None, help="기본: <data-dir>/sessions")
+    p.add_argument("--grid-dir", default=None, help="기본: <data-dir>/grid")
+    p.add_argument("--out-dir", default=None, help="기본: <data-dir>/risk")
+    p.add_argument("--excluded", default=None,
+                   help="기본: <data-dir>/static/excluded_sids.parquet")
     p.add_argument("--verify", action="store_true", help="명세서 표 대조만 하고 종료")
     p.add_argument("--dry-run", action="store_true", help="저장 없이 통계만")
     a = p.parse_args()
@@ -251,7 +295,9 @@ def main() -> int:
         print("[error] 명세서 대조 실패 — 계산식을 확인하세요", file=sys.stderr)
         return 1
 
-    sess_dir, grid_dir = data_dir / "sessions", data_dir / "grid"
+    sess_dir = Path(a.sessions_dir) if a.sessions_dir else data_dir / "sessions"
+    grid_dir = Path(a.grid_dir) if a.grid_dir else data_dir / "grid"
+    risk_dir = Path(a.out_dir) if a.out_dir else data_dir / "risk"
     targets = sorted(sess_dir.glob("*/*_frames.parquet"),
                      key=lambda q: int(q.parent.name.split("_")[1]))
     if a.sessions:
@@ -262,7 +308,7 @@ def main() -> int:
         return 1
 
     rows = [r for q in targets
-            if (r := run_session(con, q, grid_dir, data_dir / "risk", a))]
+            if (r := run_session(con, q, grid_dir, risk_dir, a))]
     if not rows:
         return 1
 
@@ -275,12 +321,25 @@ def main() -> int:
             f"{r[h]:>12,}" if isinstance(r[h], int) else f"{str(r[h]):>12}"
             for h in hdr))
     tot, okc = sum(r["행"] for r in rows), sum(r["유효"] for r in rows)
+    # 제외 사유는 둘입니다 — 길이 미상(loa NULL)과 상대운동 없음(cpa_state='C').
+    # 뭉뚱그리면 어느 쪽이 늘었는지 못 보므로 나눠서 냅니다.
     print(f"\n  합계 {tot:,}행   위험도 산출 {okc:,} ({100 * okc / tot:.1f}%)   "
-          f"길이 결측으로 제외 {tot - okc:,} ({100 * (tot - okc) / tot:.1f}%)")
+          f"제외 {tot - okc:,} ({100 * (tot - okc) / tot:.1f}%)")
+    files = [str(risk_dir / q.parent.name / f"{q.parent.name}_risk.parquet")
+             for q in targets]
+    files = [f for f in files if Path(f).exists()]
+    if files:
+        ex = con.execute(f"""
+            SELECT SUM(CASE WHEN cpa_state = 'C' THEN 1 ELSE 0 END) c_state,
+                   SUM(CASE WHEN cpa_state <> 'C' THEN 1 ELSE 0 END) no_loa
+            FROM read_parquet({files}) WHERE NOT risk_valid
+        """).fetchone()
+        print(f"    길이 미상 {ex[1] or 0:,}   상대운동 없음(C) {ex[0] or 0:,}")
 
     if not a.dry_run and not a.sessions:
-        ex = data_dir / "static" / "excluded_sids.parquet"
-        s = write_exclusions(con, data_dir / "risk", ex)
+        ex = (Path(a.excluded) if a.excluded
+              else data_dir / "static" / "excluded_sids.parquet")
+        s = write_exclusions(con, risk_dir, ex)
         print(f"\n  제외 목록: {ex}")
         print(f"    조우세션 {s['제외_sid']:,} / {s['전체_sid']:,} "
               f"({100 * s['제외_sid'] / s['전체_sid']:.1f}%)   "
