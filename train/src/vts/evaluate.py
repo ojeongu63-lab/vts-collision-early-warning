@@ -215,14 +215,29 @@ def alarm_rate(meta: pd.DataFrame, y: np.ndarray, p: np.ndarray, lvl: int) -> di
     if len(pe) == 0:
         return {"hours": hours, "alerts_h": 0.0, "false_h": 0.0, "precision": np.nan}
 
-    # 각 예측 이벤트 구간에 실제 경보가 있었는지
-    tv = mk.assign(t=y >= lvl)
-    ok = []
-    for _, e in pe.iterrows():
-        m = ((tv.session == e.session) & (tv.sid == e.sid) & (tv.dir == e.dir) &
-             (tv.ep >= e.t0) & (tv.ep <= e.t1))
-        ok.append(bool(tv.loc[m, "t"].any()))
-    ok = np.array(ok)
+    # 각 예측 이벤트 구간에 실제 경보가 있었는지.
+    #
+    # 이벤트마다 전체 프레임을 마스킹하면 O(이벤트 x 행) 입니다 — 68만 행에서
+    # 한 번에 35초라 임계 스윕이 불가능했습니다. (그룹, ep) 를 하나의 정수
+    # 정렬키로 합치면 구간 경계를 searchsorted 로 한 번에 찾을 수 있어
+    # O((이벤트 + 행) log 행) 이 됩니다. 판정 결과는 완전히 동일합니다.
+    tv = (y >= lvl)
+    gk = (mk.session.astype(str) + "|" + mk.sid.astype(str)
+          + "|" + mk.dir.astype(str))
+    codes, uniq = pd.factorize(gk, sort=False)
+    lut = {k: i for i, k in enumerate(uniq)}
+    ec = (pe.session.astype(str) + "|" + pe.sid.astype(str)
+          + "|" + pe.dir.astype(str)).map(lut).to_numpy(np.int64)
+
+    # ep 는 epoch 초(약 1.7e9)라 2^32 로 자리를 띄우면 겹치지 않습니다.
+    BIG = np.int64(1) << 32
+    key = codes.astype(np.int64) * BIG + mk.ep.to_numpy(np.int64)
+    o = np.argsort(key, kind="stable")
+    ks, ts = key[o], tv[o]
+    cum = np.concatenate(([0], np.cumsum(ts.astype(np.int64))))
+    lo = np.searchsorted(ks, ec * BIG + pe.t0.to_numpy(np.int64), "left")
+    hi = np.searchsorted(ks, ec * BIG + pe.t1.to_numpy(np.int64), "right")
+    ok = (cum[hi] - cum[lo]) > 0
     te = episodes(meta, y >= lvl)
     return {
         "hours": hours,
