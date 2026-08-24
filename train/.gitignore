@@ -21,3 +21,11 @@ reports/
 # 학습 산출물 (재학습으로 재생성 / models 76MB)
 models/
 preds/
+
+# 외부 원천·참조자료 (저장소 밖에서 관리)
+#   ship_mmsi/    선박 제원 원천 xlsx 14MB — ship_specs.py 입력
+#   ship_backup/  G1110·SV10 명세서 PDF + SV 참조구현 소스 607MB
+#   근거 인용은 docs/ 에 있고 원문은 로컬에만 둡니다.
+ship_mmsi/
+ship_backup/
+dist/
