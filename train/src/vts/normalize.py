@@ -34,10 +34,66 @@ INTERP_MAX = 60        # 초. 앞뒤 실측점 간격이 이보다 크면 보간
 CENTER_LAT = 35.05     # 로컬 직교좌표 원점 (부산항)
 CENTER_LON = 129.05
 KT = 0.514444          # knot -> m/s
+VEL_WINDOW = 6         # 위치차분 반폭(격자 스텝). 6 = ±60초
+
+
+def vel_sql(a) -> str:
+    """속도벡터 계산식. --vel-source 로 원천을 고릅니다.
+
+    ais       AIS 가 보고한 SOG/COG 를 그대로 삼각분해 (기존 동작)
+    position  실제 위치의 중앙차분. 저속에서 COG 가 불안정해지는 문제를
+              우회합니다 — 속도가 0 에 가까우면 침로 자체가 정의되지 않아
+              AIS COG 가 크게 튀고, 그 잡음이 CPA/TCPA 와 모델 피처
+              양쪽으로 그대로 새어 들어갑니다(전수 실측: dcpa 1프레임
+              급감이 0.612% -> 0.161%, 73.7% 감소).
+
+    분모는 행 수가 아니라 실제 시각차라, 런 안에 격자 결측이 있어도
+    맞습니다. 가장자리에서는 창을 좁혀 가며 한쪽차분까지 폴백하고,
+    그래도 안 되면(런이 2행 미만) AIS 값을 씁니다.
+    """
+    if a.vel_source == "ais":
+        return f"""
+        round(sog_raw * {KT} * sin(radians(cog_raw)), 4)  AS vx,
+        round(sog_raw * {KT} * cos(radians(cog_raw)), 4)  AS vy"""
+
+    N = a.vel_window
+
+    def diff(c):
+        # 중앙차분(±N) -> 중앙차분(±1) -> 전진차분 -> 후진차분 -> AIS
+        return f"""COALESCE(
+            (LEAD({c}, {N}) OVER w - LAG({c}, {N}) OVER w)
+                / NULLIF(LEAD(ep, {N}) OVER w - LAG(ep, {N}) OVER w, 0),
+            (LEAD({c}, 1) OVER w - LAG({c}, 1) OVER w)
+                / NULLIF(LEAD(ep, 1) OVER w - LAG(ep, 1) OVER w, 0),
+            (LEAD({c}, 1) OVER w - {c})
+                / NULLIF(LEAD(ep, 1) OVER w - ep, 0),
+            ({c} - LAG({c}, 1) OVER w)
+                / NULLIF(ep - LAG(ep, 1) OVER w, 0))"""
+
+    return f"""
+        round(COALESCE({diff('x')}, sog_raw * {KT} * sin(radians(cog_raw))), 4) AS vx,
+        round(COALESCE({diff('y')}, sog_raw * {KT} * cos(radians(cog_raw))), 4) AS vy"""
 
 
 def build_sql(path: str, a) -> str:
     G = a.grid
+    # position 모드에서는 vx/vy 로부터 sog/cog 를 되돌려 씁니다. 모델 입력
+    # 피처(sog_own, cog_own_sin/cos)와 ECM 조우유형도 같은 원천을 보게 해서,
+    # 잡음 경로를 한쪽만 막고 다른 쪽은 열어두는 상태를 없앱니다.
+    # AIS 원본은 sog_ais / cog_ais 로 남겨 대조할 수 있게 둡니다.
+    if a.vel_source == "position":
+        sog_cog = f"""
+    round(sqrt(vx * vx + vy * vy) / {KT}, 3)                        AS sog,
+    CASE WHEN vx IS NULL OR vy IS NULL THEN NULL
+         ELSE round((degrees(atan2(vx, vy)) % 360 + 360) % 360, 2)
+    END                                                             AS cog,
+    round(sog_raw, 3)                                               AS sog_ais,
+    cog_raw                                                         AS cog_ais,"""
+    else:
+        sog_cog = """
+    round(sog_raw, 3)   AS sog,
+    cog_raw             AS cog,"""
+
     return f"""
 WITH obs AS (
     SELECT SHIP_CODE, seg_id, epoch(ts) AS ep, lat, lon, sog, cog
@@ -134,6 +190,25 @@ run AS (
     SELECT *, SUM(b) OVER (PARTITION BY SHIP_CODE, seg_id ORDER BY ep
                            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS run_id
     FROM brk
+),
+
+-- 로컬 ENU 직교좌표 (m). 관제구역 규모에서 곡률 무시 가능.
+-- 속도 계산이 이 값을 쓰므로 최종 SELECT 보다 앞에서 만듭니다.
+xy AS (
+    SELECT * EXCLUDE (sog, cog),
+        sog AS sog_raw,
+        cog AS cog_raw,
+        round((lon - {a.center_lon}) * 111320 * cos(radians({a.center_lat})), 2) AS x,
+        round((lat - {a.center_lat}) * 110540, 2)                               AS y
+    FROM run
+),
+
+-- 속도벡터 (m/s). 동/북 성분. 런 경계를 넘지 않도록 run_id 까지 파티션합니다
+-- (보간 불가 지점에서 끊긴 구간을 이어 미분하면 안 됩니다).
+vel AS (
+    SELECT *, {vel_sql(a)}
+    FROM xy
+    WINDOW w AS (PARTITION BY SHIP_CODE, seg_id, run_id ORDER BY ep)
 )
 
 SELECT
@@ -141,21 +216,14 @@ SELECT
     epoch_ms(CAST(ep * 1000 AS BIGINT))  AS t,
     seg_id,
     CAST(run_id AS INTEGER)             AS run_id,
-    lat, lon,
-    -- 로컬 ENU 직교좌표 (m). 관제구역 규모에서 곡률 무시 가능
-    round((lon - {a.center_lon}) * 111320 * cos(radians({a.center_lat})), 2) AS x,
-    round((lat - {a.center_lat}) * 110540, 2)                               AS y,
-    round(sog, 3)   AS sog,
-    cog             AS cog,
-    -- 속도벡터 (m/s). 동/북 성분
-    round(sog * {KT} * sin(radians(cog)), 4) AS vx,
-    round(sog * {KT} * cos(radians(cog)), 4) AS vy,
+    lat, lon, x, y,{sog_cog}
+    vx, vy,
     NOT is_exact                        AS is_interp,
     CAST(gap_before AS INTEGER)         AS gap_before,
     CAST(gap_after  AS INTEGER)         AS gap_after,
     CAST(span AS INTEGER)               AS span,
     ok                                  AS valid
-FROM run
+FROM vel
 WHERE {'ok' if not a.keep_invalid else 'TRUE'}
 """
 
@@ -214,6 +282,11 @@ def main() -> int:
     p.add_argument("--center-lon", type=float, default=CENTER_LON)
     p.add_argument("--keep-invalid", action="store_true",
                    help="보간 불가 격자행도 valid=false로 남김")
+    p.add_argument("--vel-source", choices=["ais", "position"], default="ais",
+                   help="속도벡터 원천. ais=SOG/COG 삼각분해(기본), "
+                        "position=위치 중앙차분 (저속 COG 잡음 우회)")
+    p.add_argument("--vel-window", type=int, default=VEL_WINDOW,
+                   help=f"위치차분 반폭(격자 스텝). 기본 {VEL_WINDOW} = ±{VEL_WINDOW * GRID_SEC}초")
     p.add_argument("--memory", default="8GB")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--dry-run", action="store_true")
@@ -249,7 +322,9 @@ def main() -> int:
             print(f"[error] {t.name}: {e}", file=sys.stderr)
 
     if tot:
-        print(f"\n{'=' * 72}\n  합계  (격자 {a.grid}초, 보간임계 {a.interp_max}초)\n{'=' * 72}")
+        vs = (f"속도 {a.vel_source}"
+              + (f" ±{a.vel_window * a.grid}초" if a.vel_source == "position" else ""))
+        print(f"\n{'=' * 72}\n  합계  (격자 {a.grid}초, 보간임계 {a.interp_max}초, {vs})\n{'=' * 72}")
         print(f"  격자행 {tot['n']:,}   보간 {tot['interp']:,} "
               f"({100 * tot['interp'] / tot['n']:.1f}%)   "
               f"이동중 {tot['moving']:,} ({100 * tot['moving'] / tot['n']:.1f}%)")
