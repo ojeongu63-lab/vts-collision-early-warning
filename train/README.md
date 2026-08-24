@@ -18,6 +18,11 @@
 데이터 → 라벨 → 지표 → 모델 → 임계 → 결과·기각·한계까지, 모든 수치는 실측이고 근거를
 함께 적었습니다.
 
+> **docs/ 는 아직 아래 두 반영분을 담지 못했습니다** — ① 완충지대(6~8해리)를
+> 학습 입력 이력으로 사용(기본값 전환), ② SV10 위험도의 CPA 통과 후 부호
+> 오류 수정. 둘 다 검증 완료·운용 반영됐고(아래 실행 명령이 현재 기준입니다),
+> docs 서술 갱신은 남은 작업입니다.
+
 - 압축 진행 보고: [brief/report.md](brief/report.md)
 - 발표 자료(PPTX) 빌드: [deck/](deck/) — `docs/1-data.md` ~ `docs/6-results.md` 를 입력으로 씁니다
 
@@ -42,40 +47,47 @@ python -m vts.normalize --grid 15 --dry-run
 python -m vts.dedup --report-only
 python -m vts.dedup --report reports/dedup.json
 
-# 페어링 -> 세션화 -> 라벨 -> 학습셋
+# 페어링(8해리, 세션 반경보다 넓게 — 완충지대 확보) -> 세션화(6해리) -> 라벨
 python -m vts.pairing session_9 --radius 8
 python -m vts.sessionize session_9 --radius 6 --gap 180 --min-dur 120
 python -m vts.label session_9 --horizons 3 5 10 15
+
+# 선박 제원 통합(한 번만) -> SV10 위험도. sessionize 다음, dataset 이전
+python -m vts.ship_specs
+python -m vts.sv10_risk session_9
+
+# 학습셋 — 기본이 완충지대 사용(6~8해리 구간을 입력 이력으로). 이전 동작은 --no-buffer
 python -m vts.dataset session_9 --k 10 --stride 60
 
-# 학습셋 변환 검증 — 미래 정보 누설까지 확인
+# 학습셋 변환 검증 — 미래 정보 누설까지 확인. 완충지대를 썼으면 --pairs-dir 필요
 python -m vts.verify
-python -m vts.verify session_2 --samples 300
+python -m vts.verify session_2 --samples 300 --pairs-dir data/pairs
 
-# 히스테리시스 라벨 — 라벨만 다시 만들고 학습셋은 배열만 갈아끼움 (22초)
+# 히스테리시스 라벨 — 라벨만 다시 만들고 학습셋은 배열만 갈아끼움 (22초).
+# SV10/완충지대처럼 라벨 외의 것도 바뀌었으면 relabel 대신 dataset 을 다시 돌립니다.
 python -m vts.label --hysteresis --emg-tc 5 --out-dir data/labels_hyst
-python -m vts.relabel --labels data/labels_hyst --out data/dataset_hyst \
-    --verify data/labels          # 재구성 경로가 기존 배열을 재현하는지 확인
+python -m vts.dataset --labels-dir data/labels_hyst --out-dir data/dataset_hyst_sv10
 
-# 모델 학습 — τ 라벨, 피처셋 C(제원+SV10) 권장
-python -m vts.tcn --label ytau --feat-set C --epochs 20 \
-    --dataset data/dataset_hyst \
-    --ckpt-dir models/tcn_hyst_C --out preds/tcn_hyst_C
+# 모델 학습 — τ 라벨, 피처셋 C(제원+SV10) 권장. --select miss 는 best.pt 를
+# 검증 MAE(평시 83.5% 에 지배됨) 대신 경보율을 맞췄을 때의 누락률로 고릅니다
+python -m vts.tcn --label ytau --feat-set C --epochs 20 --select miss \
+    --dataset data/dataset_hyst_sv10 \
+    --ckpt-dir models/tcn_C_sv10_miss --out preds/tcn_C_sv10_miss
 
 # 재추론만 (원출력 저장 / 학습 없이)
-python -m vts.tcn --label ytau --feat-set C --eval-only \
-    --dataset data/dataset_hyst \
-    --ckpt-dir models/tcn_hyst_C --out preds/tcn_hyst_C
+python -m vts.tcn --label ytau --feat-set C --eval-only --select miss \
+    --dataset data/dataset_hyst_sv10 \
+    --ckpt-dir models/tcn_C_sv10_miss --out preds/tcn_C_sv10_miss
 
 # 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인
-python -m vts.threshold --pred preds/tcn_hyst_C --dataset data/dataset_hyst \
-    --fit-valid --sweep-w 0.25 0.45 0.10 \
-    --sweep-a 1.15 1.30 1.45 1.60 1.75 1.90 \
-    --false-ratio 2.0 2.0 --save-preds preds/tcn_hyst_C_op
+python -m vts.threshold --pred preds/tcn_C_sv10_miss --dataset data/dataset_hyst_sv10 \
+    --fit-valid --sweep-w 0.20 0.70 0.05 \
+    --sweep-a 1.25 1.45 1.65 1.85 2.05 2.25 \
+    --false-ratio 2.0 2.0 --save-preds preds/tcn_C_sv10_miss_op
 
 # 평가 — 모델 종류 무관
-python -m vts.evaluate --pred preds/tcn_hyst_C_op --label ytau \
-    --dataset data/dataset_hyst \
+python -m vts.evaluate --pred preds/tcn_C_sv10_miss_op --label ytau \
+    --dataset data/dataset_hyst_sv10 \
     --sessions session_4 session_7 session_11 session_15
 
 # LightGBM 베이스라인 (비교용. 현재 운용 경로는 아님)
