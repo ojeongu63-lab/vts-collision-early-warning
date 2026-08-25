@@ -79,11 +79,11 @@ python -m vts.tcn --label ytau --feat-set C --eval-only --select miss \
     --dataset data/dataset_hyst_sv10 \
     --ckpt-dir models/tcn_C_sv10_miss --out preds/tcn_C_sv10_miss
 
-# 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인
+# 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인. 운용 기준은 --knee (무릎 규칙):
+# 누락↔Warning오경보, A재현↔Alarm오경보 두 독립 곡선에서 각각 이상점 최근접점.
+# (예산 방식 --false-ratio 는 Warning 예산이 느슨해 w 가 스윕 바닥까지 내려갔음)
 python -m vts.threshold --pred preds/tcn_C_sv10_miss --dataset data/dataset_hyst_sv10 \
-    --fit-valid --sweep-w 0.20 0.70 0.05 \
-    --sweep-a 1.25 1.45 1.65 1.85 2.05 2.25 \
-    --false-ratio 2.0 2.0 --save-preds preds/tcn_C_sv10_miss_op
+    --fit-valid --knee --save-preds preds/tcn_C_sv10_miss_op
 
 # 평가 — 모델 종류 무관
 python -m vts.evaluate --pred preds/tcn_C_sv10_miss_op --label ytau \

@@ -8,7 +8,20 @@
 여기서는 임계를 스윕해 트레이드오프 곡선을 그리고, 운용 제약
 (예: 오경보 <= 3건/h) 아래에서 재현율이 얼마나 남는지 봅니다.
 
+**세 경계는 서로 독립입니다** (2026-08-25 확인). 누락과 Warning 오경보/h 는
+W 경계만의 함수이고(`g==0`, `g>=1` 은 w 로만 결정), Alarm 오경보/h 와 "실제 Alarm
+을 A 이상으로 띄운 비율"은 A 경계만의 함수입니다. 그래서 2차원 스윕은 실제로는
+1차원 곡선 둘이고, 누락은 Alarm 예산과 무관하게 Warning 예산만으로 정해집니다.
+
+`--knee` 는 예산 숫자를 사람이 정하지 않는 규칙입니다. 축마다 곡선을 [0,1] 로
+정규화한 뒤 이상점(누락 0·오경보 0)에 가장 가까운 점을 고릅니다. 예산 방식은
+Warning 예산이 느슨하면(CV 의 2배) w 가 스윕 바닥까지 내려가는 문제가 있었습니다.
+E 경계는 손대지 않습니다 — 우리 잣대(누락·오경보)가 E 를 결정하지 않고, E 를
+움직여도 "E 를 A 로"와 "A 를 E 로" 사이만 바뀌며 그 구간이 평평합니다.
+
 사용법
+    python -m vts.threshold --pred preds/tcn_C_sv10_miss --dataset data/dataset_hyst_sv10 \
+        --fit-valid --knee --save-preds preds/tcn_C_sv10_miss_op        # 운용 기준 (2026-08-25)
     python -m vts.threshold --pred preds/tcn_hyst_C --dataset data/dataset_hyst \
         --fit-valid --false-ratio 2.0 2.0 --save-preds preds/tcn_hyst_C_op
     python -m vts.threshold --pred preds/tcn_hyst_C --sweep --target-false 3.0
@@ -144,6 +157,38 @@ def hours(meta: pd.DataFrame) -> float:
         lambda e: e.max() - e.min()).sum()) / 3600.0
 
 
+KNEE_W = np.round(np.arange(0.05, 1.0001, 0.01), 2)   # W 경계 후보
+KNEE_A = np.round(np.arange(1.00, 2.3001, 0.01), 2)   # A 경계 후보
+
+
+def _knee(x: np.ndarray, yv: np.ndarray) -> int:
+    """[0,1] 정규화 후 (0,0) 에 가장 가까운 점. 정규화라 x 의 단위(검증셋의
+    시간당 건수가 평가셋과 스케일이 달라도)에 영향을 받지 않습니다."""
+    xn = (x - x.min()) / max(x.max() - x.min(), 1e-9)
+    yn = (yv - yv.min()) / max(yv.max() - yv.min(), 1e-9)
+    return int(np.argmin(xn ** 2 + yn ** 2))
+
+
+def knee_select(r, y, meta, th0):
+    """두 독립 축의 무릎.  W 축: 누락 vs Warning 오경보/h.  A 축: A이상재현 vs
+    Alarm 오경보/h.  오경보는 evaluate.alarm_rate 와 같은 정의입니다."""
+    from vts.evaluate import alarm_rate
+    al = y > 0
+    W = []
+    for w in KNEE_W:
+        g = (r > w).astype(np.int8)
+        W.append((w, float((al & (r <= w)).sum() / al.sum()),
+                  alarm_rate(meta, y, g, 1)["false_h"]))
+    A = []
+    for av in KNEE_A:
+        g = (r > av).astype(np.int8) * 2
+        A.append((av, float((r > av)[y == 2].mean()),
+                  alarm_rate(meta, y, g, 2)["false_h"]))
+    W, A = np.array(W), np.array(A)
+    iw, ia = _knee(W[:, 2], W[:, 1]), _knee(A[:, 2], 1.0 - A[:, 1])
+    return np.array([W[iw, 0], A[ia, 0], th0[2]]), W, A
+
+
 def evaluate_th(r, y, meta, th, hrs) -> dict:
     g = np.searchsorted(th, r).astype(np.int8)
     m = metrics(y, g)
@@ -183,6 +228,11 @@ def main() -> int:
                          "값 2개면 (Alarm, Warning) 각각")
     ap.add_argument("--fit-valid", action="store_true",
                     help="검증셋에서 임계를 고르고 평가셋으로 확인합니다")
+    ap.add_argument("--knee", action="store_true",
+                    help="예산 대신 무릎 규칙. W 축(누락 vs Warning 오경보/h)과 "
+                         "A 축(A이상재현 vs Alarm 오경보/h)을 각각 정규화해 이상점에 "
+                         "가장 가까운 점. 격자는 W 0.05~1.00, A 1.00~2.30 (0.01 간격). "
+                         "E 경계는 기준 임계 그대로")
     ap.add_argument("--save-preds", default=None, metavar="DIR",
                     help="신규 임계로 자른 등급을 DIR 에 저장 (evaluate.py 용)")
     a = ap.parse_args()
@@ -213,61 +263,78 @@ def main() -> int:
           f"W재현 {100*cvm['r1']:.1f}%  A재현 {100*cvm['r2']:.1f}%  "
           f"오경보2 {cvf2:.2f}/h  오경보1 {cvf1:.2f}/h")
 
-    print(f"\n  누락 = 실제 경보(W이상)인데 평시로 낸 비율   "
-          f"A잡음 = 실제 Alarm이상을 최소 Warning으로라도 띄운 비율")
-    hdr = (f"{'W임계':>6}{'A임계':>6} | {'정확도':>8}{'mF1(E제외)':>11} | "
-           f"{'W재현':>7}{'A재현':>7}{'A정밀':>7}{'누락':>7}{'A잡음':>7} | "
-           f"{'경보2/h':>8}{'오경보2/h':>10}{'오경보1/h':>10}{'선행률':>7}")
-    print(f"\n{hdr}\n{'-' * len(hdr)}")
+    if a.knee:
+        # 두 독립 축의 무릎. 스윕·예산 없이 곡선 모양만으로 정합니다.
+        th_k, Wc, Ac = knee_select(r, y, meta, th0)
+        lab = ["무릎: W축(누락 vs Warning오경보/h)·A축(A이상재현 vs Alarm오경보/h) 정규화 최근접점"]
+        print("\n[무릎 규칙]  W 축   w: 누락 / Warning오경보/h")
+        print("  " + "  ".join(f"{w:.2f}:{100*mi:.0f}%/{f:.1f}" for w, mi, f in Wc[::5]))
+        print("  A 축   a: A이상재현 / Alarm오경보/h")
+        print("  " + "  ".join(f"{av:.2f}:{100*rc:.0f}%/{f:.2f}" for av, rc, f in Ac[::10]))
+        b = evaluate_th(r, y, meta, th_k, hrs)
+        b["th"] = th_k
+        print(f"\n무릎 임계 {np.round(th_k, 2)}   (기준 {np.round(th0, 2)})")
+        print(f"  W재현 {100*b['r1']:.1f}% (기준 {100*base['r1']:.1f}%)   "
+              f"A재현 {100*b['r2']:.1f}% (기준 {100*base['r2']:.1f}%)   "
+              f"누락 {100*b['누락']:.1f}% (기준 {100*base['누락']:.1f}%)   "
+              f"오경보2 {b['오경보2/h']:.2f}/h (기준 {base['오경보2/h']:.2f}/h)   "
+              f"오경보1 {b['오경보1/h']:.2f}/h (기준 {base['오경보1/h']:.2f}/h)")
+    else:
+        print(f"\n  누락 = 실제 경보(W이상)인데 평시로 낸 비율   "
+              f"A잡음 = 실제 Alarm이상을 최소 Warning으로라도 띄운 비율")
+        hdr = (f"{'W임계':>6}{'A임계':>6} | {'정확도':>8}{'mF1(E제외)':>11} | "
+               f"{'W재현':>7}{'A재현':>7}{'A정밀':>7}{'누락':>7}{'A잡음':>7} | "
+               f"{'경보2/h':>8}{'오경보2/h':>10}{'오경보1/h':>10}{'선행률':>7}")
+        print(f"\n{hdr}\n{'-' * len(hdr)}")
 
-    ws = np.arange(a.sweep_w[0], a.sweep_w[1] + 1e-9, a.sweep_w[2])
-    as_ = a.sweep_a if a.sweep_a else [th0[1]]
-    rows = []
-    for av in as_:
-        for w in ws:
-            if w >= av:
-                continue
-            th = np.array([w, av, th0[2]])
-            m = evaluate_th(r, y, meta, th, hrs)
-            m["th"] = th
-            rows.append(m)
-            mark = " <-기준" if np.allclose(th, th0) else ""
-            print(f"{w:>6.2f}{av:>6.2f} | {100*m['acc']:>7.2f}%{m['mF1_noE']:>11.4f} | "
-                  f"{100*m['r1']:>6.1f}%{100*m['r2']:>6.1f}%{100*m['p2']:>6.1f}%"
-                  f"{100*m['누락']:>6.1f}%{100*m['A잡음']:>6.1f}% | "
-                  f"{m['경보2/h']:>8.2f}{m['오경보2/h']:>10.2f}"
-                  f"{m['오경보1/h']:>10.2f}{m['선행률']:>7.3f}{mark}")
+        ws = np.arange(a.sweep_w[0], a.sweep_w[1] + 1e-9, a.sweep_w[2])
+        as_ = a.sweep_a if a.sweep_a else [th0[1]]
+        rows = []
+        for av in as_:
+            for w in ws:
+                if w >= av:
+                    continue
+                th = np.array([w, av, th0[2]])
+                m = evaluate_th(r, y, meta, th, hrs)
+                m["th"] = th
+                rows.append(m)
+                mark = " <-기준" if np.allclose(th, th0) else ""
+                print(f"{w:>6.2f}{av:>6.2f} | {100*m['acc']:>7.2f}%{m['mF1_noE']:>11.4f} | "
+                      f"{100*m['r1']:>6.1f}%{100*m['r2']:>6.1f}%{100*m['p2']:>6.1f}%"
+                      f"{100*m['누락']:>6.1f}%{100*m['A잡음']:>6.1f}% | "
+                      f"{m['경보2/h']:>8.2f}{m['오경보2/h']:>10.2f}"
+                      f"{m['오경보1/h']:>10.2f}{m['선행률']:>7.3f}{mark}")
 
-    if a.target_false is None and a.target_false1 is None and a.false_ratio is None:
-        return 0
+        if a.target_false is None and a.target_false1 is None and a.false_ratio is None:
+            return 0
 
-    ok, lab = rows, []
-    if a.false_ratio is not None:
-        r2 = a.false_ratio[0]
-        ok = [m for m in ok if m["오경보2/h"] <= r2 * cvf2]
-        lab.append(f"Alarm오경보<=CV의{r2}배({r2 * cvf2:.2f}/h)")
-        if len(a.false_ratio) > 1:
-            r1 = a.false_ratio[1]
-            ok = [m for m in ok if m["오경보1/h"] <= r1 * cvf1]
-            lab.append(f"Warning오경보<=CV의{r1}배({r1 * cvf1:.2f}/h)")
-    if a.target_false is not None:
-        ok = [m for m in ok if m["오경보2/h"] <= a.target_false]
-        lab.append(f"Alarm오경보<={a.target_false}/h")
-    if a.target_false1 is not None:
-        ok = [m for m in ok if m["오경보1/h"] <= a.target_false1]
-        lab.append(f"Warning오경보<={a.target_false1}/h")
-    if not ok:
-        print(f"\n[!] {' & '.join(lab)} 를 만족하는 점이 스윕 범위에 없습니다")
-        return 0
+        ok, lab = rows, []
+        if a.false_ratio is not None:
+            r2 = a.false_ratio[0]
+            ok = [m for m in ok if m["오경보2/h"] <= r2 * cvf2]
+            lab.append(f"Alarm오경보<=CV의{r2}배({r2 * cvf2:.2f}/h)")
+            if len(a.false_ratio) > 1:
+                r1 = a.false_ratio[1]
+                ok = [m for m in ok if m["오경보1/h"] <= r1 * cvf1]
+                lab.append(f"Warning오경보<=CV의{r1}배({r1 * cvf1:.2f}/h)")
+        if a.target_false is not None:
+            ok = [m for m in ok if m["오경보2/h"] <= a.target_false]
+            lab.append(f"Alarm오경보<={a.target_false}/h")
+        if a.target_false1 is not None:
+            ok = [m for m in ok if m["오경보1/h"] <= a.target_false1]
+            lab.append(f"Warning오경보<={a.target_false1}/h")
+        if not ok:
+            print(f"\n[!] {' & '.join(lab)} 를 만족하는 점이 스윕 범위에 없습니다")
+            return 0
 
-    # 제약 안에서는 놓치지 않는 쪽이 우선입니다. 누락은 화면에 아예 안 뜨는
-    # 프레임이고, 등급이 한 칸 어긋나는 것과는 무게가 다릅니다.
-    b = min(ok, key=lambda m: (m["누락"], -m["r1"] - m["r2"]))
-    print(f"\n{' & '.join(lab)} 제약 최적: 임계 {np.round(b['th'], 2)}")
-    print(f"  W재현 {100*b['r1']:.1f}% (기준 {100*base['r1']:.1f}%)   "
-          f"A재현 {100*b['r2']:.1f}% (기준 {100*base['r2']:.1f}%)   "
-          f"누락 {100*b['누락']:.1f}% (기준 {100*base['누락']:.1f}%)   "
-          f"오경보2 {b['오경보2/h']:.2f}/h (기준 {base['오경보2/h']:.2f}/h)")
+        # 제약 안에서는 놓치지 않는 쪽이 우선입니다. 누락은 화면에 아예 안 뜨는
+        # 프레임이고, 등급이 한 칸 어긋나는 것과는 무게가 다릅니다.
+        b = min(ok, key=lambda m: (m["누락"], -m["r1"] - m["r2"]))
+        print(f"\n{' & '.join(lab)} 제약 최적: 임계 {np.round(b['th'], 2)}")
+        print(f"  W재현 {100*b['r1']:.1f}% (기준 {100*base['r1']:.1f}%)   "
+              f"A재현 {100*b['r2']:.1f}% (기준 {100*base['r2']:.1f}%)   "
+              f"누락 {100*b['누락']:.1f}% (기준 {100*base['누락']:.1f}%)   "
+              f"오경보2 {b['오경보2/h']:.2f}/h (기준 {base['오경보2/h']:.2f}/h)")
 
     if a.fit_valid:
         # 검증셋에서 고른 임계를 평가셋에 그대로 적용 — 이게 정직한 수치입니다
@@ -283,8 +350,9 @@ def main() -> int:
                   f"{100*m['r2']:>7.1f}%{100*m['p2']:>7.1f}%{100*m['누락']:>7.1f}%"
                   f"{m['오경보2/h']:>11.2f}{m['오경보1/h']:>11.2f}{m['선행률']:>8.3f}")
         (ckd / "thresholds_op.json").write_text(json.dumps(
-            {"thresholds": b["th"].tolist(), "fit_on": "valid",
-             "constraint": lab}, ensure_ascii=False))
+            {"thresholds": [round(float(v), 4) for v in b["th"]], "fit_on": "valid",
+             "rule": "knee" if a.knee else "budget", "constraint": lab,
+             "prev": [round(float(v), 4) for v in th0]}, ensure_ascii=False))
         print(f"  저장: {ckd / 'thresholds_op.json'}")
 
         if a.save_preds:
