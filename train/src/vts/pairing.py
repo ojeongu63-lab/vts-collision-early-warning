@@ -30,7 +30,8 @@ from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parents[2]
 
-NM = 1852.0
+from vts.units import NM_M as NM   # 단위 상수는 units.py 한 곳에서 (계산은 SI, 저장·표시는 해사 단위)
+
 RADIUS_NM = 8.0        # H<=15분 대응. 접근속도 25kt x 15분 = 6.25nm + 여유
 TCPA_CLIP_MIN = 30.0   # 분. 평행침로에서 발산하는 값 차단 (실측 124분 사례)
 REL_SPEED_MIN = 1.0    # m/s. 약 2kt 이하면 상대운동 무의미 -> 현재를 최근접으로 간주

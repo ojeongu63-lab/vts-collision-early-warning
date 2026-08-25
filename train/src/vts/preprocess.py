@@ -27,6 +27,8 @@ from pathlib import Path
 
 import duckdb
 
+from vts.units import M_PER_DEG_LAT, M_PER_DEG_LON_EQ   # 단위 상수는 units.py 한 곳에서
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # ---- 판정 임계값 (근거는 README 참조) -------------------------------------
@@ -81,8 +83,8 @@ seg AS (
 step AS (
     SELECT *,
         ep - LAG(ep) OVER w AS dt,
-        sqrt(pow((lat - LAG(lat) OVER w) * 110540, 2) +
-             pow((lon - LAG(lon) OVER w) * 111320 * cos(radians(lat)), 2)) AS step_m
+        sqrt(pow((lat - LAG(lat) OVER w) * {M_PER_DEG_LAT}, 2) +
+             pow((lon - LAG(lon) OVER w) * {M_PER_DEG_LON_EQ} * cos(radians(lat)), 2)) AS step_m
     FROM seg
     WINDOW w AS (PARTITION BY SHIP_CODE, seg_id ORDER BY ep)
 ),

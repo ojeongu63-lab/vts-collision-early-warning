@@ -56,7 +56,8 @@ ROOT = Path(__file__).resolve().parents[2]
 A1, A2, A3 = 0.0174932, 0.287459817, 0.000215982   # 명세서 5.1.6 Weight coefficients
 DOMAIN = 3.0        # Ship Domain, circular domain [3L 적용]
 ADVANCE = 7.85      # 2L x pi / 0.8
-NM_M = 1852.0
+from vts.units import NM_M   # 단위 상수는 units.py 한 곳에서
+
 SOG_FLOOR = 0.1     # kt. 정박/표류 시 Ts 발산 방지 — SV10 원본에는 가드가 없음
 
 # 위험도 매크로. 길이를 모르면 NULL — 기본값으로 메우지 않습니다.

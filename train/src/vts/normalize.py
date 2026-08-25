@@ -33,7 +33,8 @@ GRID_SEC = 10          # 격자 간격. 커버리지 근거는 README 참조
 INTERP_MAX = 60        # 초. 앞뒤 실측점 간격이 이보다 크면 보간 금지
 CENTER_LAT = 35.05     # 로컬 직교좌표 원점 (부산항)
 CENTER_LON = 129.05
-KT = 0.514444          # knot -> m/s
+from vts.units import KT_MS as KT, M_PER_DEG_LAT, M_PER_DEG_LON_EQ   # 단위 상수는 units.py 한 곳에서
+
 VEL_WINDOW = 6         # 위치차분 반폭(격자 스텝). 6 = ±60초
 
 
@@ -198,8 +199,8 @@ xy AS (
     SELECT * EXCLUDE (sog, cog),
         sog AS sog_raw,
         cog AS cog_raw,
-        round((lon - {a.center_lon}) * 111320 * cos(radians({a.center_lat})), 2) AS x,
-        round((lat - {a.center_lat}) * 110540, 2)                               AS y
+        round((lon - {a.center_lon}) * {M_PER_DEG_LON_EQ} * cos(radians({a.center_lat})), 2) AS x,
+        round((lat - {a.center_lat}) * {M_PER_DEG_LAT}, 2)                               AS y
     FROM run
 ),
 
