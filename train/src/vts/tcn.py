@@ -1,4 +1,4 @@
-"""VTS TCN — 시퀀스 인코더 + 다중 지평 회귀.
+"""VTS TCN — 시퀀스 인코더 + 등급(τ' 기준) 회귀.
 
 LightGBM 이 CV 베이스라인을 못 이긴 원인이 '시간 정보 미사용'이었습니다
 (상위 피처가 전부 _last, 변화율은 14위). TCN 은 60스텝을 직접 보므로
@@ -16,12 +16,10 @@ pos_weight 로 희소 클래스를 직접 다루고 확률을 그대로 쓸 수 
 시간으로 자르면 학습에서 본 쌍이 검증에 나타나 성능이 부풀려집니다.
 
 사용법
-    python -m vts.tcn --label ytau --feat-set C --epochs 20 \
-        --dataset data/dataset_hyst --ckpt-dir models/tcn_hyst_C \
-        --out preds/tcn_hyst_C
-    python -m vts.tcn --label ytau --feat-set C --eval-only \
-        --dataset data/dataset_hyst --ckpt-dir models/tcn_hyst_C \
-        --out preds/tcn_hyst_C
+    python -m vts.tcn --label ytau --feat-set B --epochs 20 --select miss \
+        --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
+    python -m vts.tcn --label ytau --feat-set B --eval-only --select miss \
+        --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 """
 
 from __future__ import annotations
@@ -55,28 +53,20 @@ TAU_MAX = 30.0
 # u = TAU_MAX - tau 이므로 tau 15/5/0분 경계가 u 15/25/30 이 됩니다.
 TAU_TH = np.array([TAU_MAX - 15.0, TAU_MAX - 5.0, TAU_MAX - 1e-6])
 
-# 물리 지식을 단계적으로 넣어 어디서 개선이 멈추는지 봅니다.
-#   A  항적만                    B  + 선박 제원(어떤 배인가)
-#   C  + SV10 위험도(공식 판단)   D  + CV 예측(등속직진 미래)
-# C 는 B 를 공식으로 압축한 형태입니다(Ds=3L, Ts=7.85L/SOG 가 길이를 씀).
-# C>B 면 도메인 지식 주입이 유효, C<B 면 압축에서 정보 손실입니다.
+# 피처셋 — 제원의 기여를 재생성 없이 열 선택으로 봅니다.
+#   A  항적만                    B  + 선박 제원(길이·길이/너비 — 어떤 배인가)
 FEAT_SETS = {
-    "A": {"loa": False, "sv10": False, "cv": False},
-    "B": {"loa": True,  "sv10": False, "cv": False},
-    "C": {"loa": True,  "sv10": True,  "cv": False},
-    "D": {"loa": True,  "sv10": True,  "cv": True},
+    "A": {"loa": False},
+    "B": {"loa": True},
 }
 LOA_FEATS = ("loa_own", "loa_tgt", "lb_own", "lb_tgt")
-SV10_FEATS = ("sv10_own", "sv10_tgt")
 
 
 def select_cols(spec: dict, fs: dict) -> tuple[list[int], list[int]]:
     """피처셋 -> (시퀀스 열, 정적 열) 인덱스. 재생성 없이 열만 고릅니다."""
-    seq = [i for i, n in enumerate(spec["seq_feats"])
-           if fs["sv10"] or n not in SV10_FEATS]
+    seq = list(range(len(spec["seq_feats"])))
     st = [i for i, n in enumerate(spec["static_feats"])
-          if (fs["loa"] or n not in LOA_FEATS)
-          and (fs["cv"] or not n.startswith("cv_h"))]
+          if fs["loa"] or n not in LOA_FEATS]
     return seq, st
 
 
@@ -104,9 +94,8 @@ class Enc(Dataset):
         빼면 경보 클래스 비율이 2배가 되고, CV 가 맞히던 구간을 모델이
         망치는 손실도 사라집니다(96.6% -> 98.3%).
 
-        label='ytau' 면 도달시간 라벨(N,) 을 (N,1) 로 실어 헤드가 하나가 됩니다.
-        이때 CV 는 대응 베이스라인이 없어 더미(-1)로 둡니다 — label.py 가
-        구간최대 기준 cv_h* 만 만들기 때문입니다.
+        label='ytau' 면 등급 라벨(N,) 을 (N,1) 로 실어 헤드가 하나가 됩니다.
+        CV 는 YTAU[:,1](등속 투영 베이스라인 cv_ytau) 입니다.
         """
         self.X, self.S, self.Y, self.C, self.idx = [], [], [], [], []
         self.seq_cols = seq_cols
@@ -344,7 +333,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
     ap.add_argument("--dataset", default=None,
-                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--out", default=str(ROOT / "preds" / "tcn"))
     ap.add_argument("--ckpt-dir", default=str(ROOT / "models" / "tcn"))
     ap.add_argument("--train", nargs="+", default=TRAIN)
@@ -363,14 +352,12 @@ def main() -> int:
     ap.add_argument("--compile", action="store_true",
                     help="torch.compile. 첫 에폭에 컴파일 시간이 붙습니다")
     ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
-                    help="A 항적만 / B +제원 / C +SV10위험도 / D +CV예측")
-    ap.add_argument("--label", choices=["y", "ytau"], default="y",
-                    help="y 구간최대(N,H) / ytau 도달시간(N,)")
+                    help="A 항적만 / B +제원")
+    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
+                    help="ytau 등급(τ' 기준, N). y 는 옛 구간최대(N,H) 학습셋에서만")
     ap.add_argument("--target", choices=["grade", "tau"], default="grade",
                     help="grade 등급을 실수로 회귀 / tau 도달시간(분)을 직접 회귀. "
                          "tau 는 --label ytau 에서만")
-    ap.add_argument("--no-static-cv", action="store_true",
-                    help="[구] 정적 cv_h* 제외. --feat-set 이 우선")
     ap.add_argument("--approaching-only", action="store_true",
                     help="tcpa>0 인 접근중 구간만 학습 (나머지는 추론 시 평시)")
     ap.add_argument("--ordinal", action="store_true",
@@ -391,16 +378,17 @@ def main() -> int:
                          "miss(경보율 맞춘 누락률) 권장. 기본값은 기존 재현용")
     a = ap.parse_args()
 
-    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
     spec = json.loads((ds / "spec.json").read_text())
-    hs_all, feats_all = spec["horizons"], spec["seq_feats"]
-    fs = dict(FEAT_SETS[a.feat_set])
-    if a.no_static_cv:
-        fs["cv"] = False
-    qcols, scols = select_cols(spec, fs)
+    feats_all = spec["seq_feats"]
+    if a.label == "y" and "horizons" not in spec:
+        print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
+              f"--label ytau 로 실행하세요", file=sys.stderr)
+        return 1
+    qcols, scols = select_cols(spec, FEAT_SETS[a.feat_set])
     feats = [feats_all[i] for i in qcols]
-    # ytau 는 지평이 하나로 합쳐진 라벨이라 헤드도 하나입니다.
-    hs = hs_all if a.label == "y" else ["tau"]
+    # ytau 는 등급 하나라 헤드도 하나입니다.
+    hs = spec["horizons"] if a.label == "y" else ["tau"]
     tau_reg = a.target == "tau"
     if tau_reg and a.label != "ytau":
         print("[error] --target tau 는 --label ytau 에서만", file=sys.stderr)

@@ -9,8 +9,8 @@
 
 사용법
     python -m vts.lgbm --cache                       # 피처만 추출
-    python -m vts.lgbm --horizon 10
-    python -m vts.lgbm --horizon 10 --no-cv-feat     # cv 피처 제외 ablation
+    python -m vts.lgbm --feat-set B                  # 등급(τ' 기준) 회귀
+    python -m vts.lgbm --feat-set A                  # 제원 제외 ablation
 """
 
 from __future__ import annotations
@@ -35,8 +35,7 @@ RECENT = 12         # 최근 구간 = 12스텝 = 2분
 VALID_Q = 0.85      # 세션 내 시간 분할 지점
 BUFFER = 1500       # 초. (k + max_H) 만큼 떼어 조우세션 누설 차단
 
-CORE = ["rng_nm", "dcpa_nm", "tcpa_min", "range_rate", "rel_speed",
-        "sv10_own", "sv10_tgt"]   # 위험도도 값·추세·변동이 모두 의미 있음
+CORE = ["rng_nm", "dcpa_nm", "tcpa_min", "range_rate", "rel_speed"]
 ANGLE = ["brg_sin", "brg_cos", "hdg_sin", "hdg_cos"]
 STATE = ["sog_own", "sog_tgt", "cog_own_sin", "cog_own_cos"]
 QUAL = ["interp_own", "interp_tgt", "gap_max", "tcpa_valid", "present"]
@@ -45,25 +44,15 @@ QUAL = ["interp_own", "interp_tgt", "gap_max", "tcpa_valid", "present"]
 # 거릅니다 — extract() 가 피처를 독립적으로 통계 내므로 나중에 빼도
 # 다른 피처의 값이 바뀌지 않습니다.
 FEAT_SETS = {
-    "A": {"loa": False, "sv10": False, "cv": False},
-    "B": {"loa": True,  "sv10": False, "cv": False},
-    "C": {"loa": True,  "sv10": True,  "cv": False},
-    "D": {"loa": True,  "sv10": True,  "cv": True},
+    "A": {"loa": False},
+    "B": {"loa": True},
 }
 
 
 def keep_cols(names: list[str], fs: dict) -> list[int]:
-    """피처셋에 맞는 열 인덱스. 시퀀스 통계는 접두어, 정적은 st_ 로 판별."""
-    out = []
-    for k, n in enumerate(names):
-        if not fs["sv10"] and n.startswith("sv10_"):
-            continue
-        if not fs["loa"] and n.startswith(("st_loa_", "st_lb_")):
-            continue
-        if not fs["cv"] and n.startswith("st_cv_"):
-            continue
-        out.append(k)
-    return out
+    """피처셋에 맞는 열 인덱스. 정적 제원은 st_loa_/st_lb_ 로 판별."""
+    return [k for k, n in enumerate(names)
+            if fs["loa"] or not n.startswith(("st_loa_", "st_lb_"))]
 
 PARAMS = {
     "objective": "regression_l1",   # 순서형 라벨엔 L2보다 이상치에 강함
@@ -282,12 +271,12 @@ def main() -> int:
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"])
     ap.add_argument("--min-leaf", type=int, default=PARAMS["min_data_in_leaf"])
     ap.add_argument("--lr", type=float, default=PARAMS["learning_rate"])
+    ap.add_argument("--dataset", default=None,
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
-                    help="A 항적만 / B +제원 / C +SV10위험도 / D +CV예측")
-    ap.add_argument("--label", choices=["y", "ytau"], default="y",
-                    help="y 구간최대(지평별) / ytau 도달시간(단일)")
-    ap.add_argument("--no-cv-feat", action="store_true",
-                    help="[구] cv_h* 제외. --feat-set 이 우선")
+                    help="A 항적만 / B +제원")
+    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
+                    help="ytau 등급(τ' 기준). y 는 옛 구간최대 학습셋에서만")
     ap.add_argument("--valid-pct", type=int, default=85,
                     help="선박쌍 해시 기준 학습 비율(퍼센트)")
     ap.add_argument("--approaching-only", action="store_true",
@@ -295,12 +284,18 @@ def main() -> int:
     ap.add_argument("--cache", action="store_true", help="피처 추출만 하고 종료")
     a = ap.parse_args()
 
-    ds = Path(a.data_dir) / "dataset"
-    cache = Path(a.data_dir) / "features"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
+    # 피처 캐시는 학습셋별 — 다른 학습셋의 캐시를 집어 쓰지 않도록
+    cache = Path(a.data_dir) / "features" / ds.name
     spec = json.loads((ds / "spec.json").read_text())
-    if a.label == "y" and a.horizon not in spec["horizons"]:
-        print(f"[error] H={a.horizon} 없음", file=sys.stderr)
-        return 1
+    if a.label == "y":
+        if "horizons" not in spec:
+            print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
+                  f"--label ytau 로 실행하세요", file=sys.stderr)
+            return 1
+        if a.horizon not in spec["horizons"]:
+            print(f"[error] H={a.horizon} 없음", file=sys.stderr)
+            return 1
     hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
 
     print("피처 추출...")
@@ -309,10 +304,7 @@ def main() -> int:
     if a.cache:
         return 0
 
-    fs = dict(FEAT_SETS[a.feat_set])
-    if a.no_cv_feat:
-        fs["cv"] = False
-    keep = keep_cols(names, fs)
+    keep = keep_cols(names, FEAT_SETS[a.feat_set])
     fn = [names[k] for k in keep]
 
     Xt, Yt, Xv, Yv, Cv = load_split(ds, cache, a.train, hi, a, names)

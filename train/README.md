@@ -1,27 +1,63 @@
 # vts — 부산항 VTS 항적 처리 · 충돌위험 예측
 
 부산 VTS 선박 항적(AIS 기반) 원본 parquet 2.7억 행을 **정제 → 공통 시간격자 정규화 →
-조우 탐지 → 학습셋 구축 → 모델 학습·평가** 까지 처리합니다.
+조우 탐지 → 라벨 → 학습셋 구축 → 모델 학습·평가** 까지 처리합니다.
 
 선박마다 관측 시각이 제각각이라 그대로는 선박 간 페어 계산이 불가능하므로 공통 격자에
-올리는 것이 출발점이고, 최종 목표는 두 선박의 최근 10분 항적으로 **근접상황 진입까지
-남은 시간(τ)** 을 예측해 IALA G1110 의 세 경보 등급으로 내보내는 것입니다.
+올리는 것이 출발점이고, 최종 목표는 두 선박의 최근 10분 항적으로 **실제 최근접
+(거리 ≤0.3nm)까지 남은 시간(τ')** 을 예측해 IALA G1110 의 세 경보 등급으로 내보내는
+것입니다.
 
-전처리는 DuckDB 단일 SQL, 학습셋은 numpy memmap, 모델은 LightGBM / PyTorch 입니다.
-원본은 수정하지 않습니다.
+전처리는 DuckDB 단일 SQL, 학습셋은 numpy memmap, 모델은 PyTorch TCN(비교용 LightGBM)
+입니다. 원본은 수정하지 않습니다.
+
+---
+
+## 라벨 정의 (2026-08-26 확정)
+
+**사건** = 두 선박이 0.5nm 안에 연속으로 머문 구간에서 최소 거리가 0.3nm 이하인 것.
+T\* = 최소 거리 시각, τ' = T\* 까지 남은 시간. 등급은 τ' 하나로 정합니다.
+
+| 등급 | 조건 |
+|---|---|
+| Warning | 5 < τ' ≤ 15분 |
+| Alarm | 0 < τ' ≤ 5분, 그리고 T\* 뒤 0.5nm 안에 머무는 동안(≤5분) |
+| Emergency | τ' ≤ 2분 또는 거리 ≤ 0.3nm |
+| 평시 | 그 밖. 단, 앞으로 15분 동안 세션이 이어져 사건이 없음이 확인된 프레임만 표본 |
+
+등속 투영(DCPA/TCPA)은 라벨에서 빠지고 입력 피처와 CV 베이스라인(`cv_ytau`)으로만 씁니다.
+
+**범위** = 관제대상선박(선박교통관제법 §13)이 한 척 이상 낀 쌍: GT ≥ 300 / (GT 미상 &
+길이 ≥ 48m) / 여객·예선·도선·급수·통선·유조·유류·화학·가스·석유 선종. 나머지 쌍과
+아래 제외 규칙에 걸린 사건 구간은 **마스크(y = −1, `mask_reason`)** 로 표본에서 빠집니다
+(평시가 아닙니다): 중복 트랙(dup) · 동행(comp) · 공식 해안선 교차(land, 프레임 단위) ·
+같이 붙어서 시작(start) · 접현(along). 근거와 실측 수치는 `data/labels_actual/spec.json`
+과 라벨 검토 화면(`reports/label_review/`)에 있습니다.
+
+## 운용 기준 (2026-08-27 확정)
+
+모델은 **피처셋 B(항적+제원) TCN `models/tcn_B_actual`**, 임계는 검증셋 무릎 규칙
+**[W 0.36, A 1.67, E 2.05]** (`models/tcn_B_actual/thresholds_op.json`, 운용 예측
+`preds/tcn_B_actual_op/`). 평가셋(session_4/7/11/15, 278h) 실측:
+
+| | 누락 | A잡음 | Alarm 오경보/h | Warning 오경보/h | 사건 사전경보율 | 예고 중앙 / ≥10분 |
+|---|---|---|---|---|---|---|
+| 모델 | 18.6% | 94.6% | 0.37 | 5.0 | 99.1% | 8.4분 / 42% |
+| CV(등속 투영) | 28.0% | 81.3% | 1.32 | — | 99.0% | 8.2분 / 42% |
+
+등급별 손실 가중(`--class-weight`)은 같은 곡선의 다른 운용점을 낼 뿐 순위를 바꾸지 않아 쓰지
+않습니다. 운용점을 옮기려면 모델이 아니라 임계(Warning 오경보 허용치)를 정하십시오. 전문은
+`reports/actual/evaluate_B_actual_op_knee.txt`.
 
 ---
 
 ## 문서
 
-**전 과정의 근거·현재 성적·재현 방법은 [docs/](docs/README.md) 에 정리되어 있습니다.**
-데이터 → 라벨 → 지표 → 모델 → 임계 → 결과·기각·한계까지, 모든 수치는 실측이고 근거를
-함께 적었습니다.
+**전 과정의 근거·성적·재현 방법은 [docs/](docs/README.md) 에 정리되어 있습니다.**
 
-> **docs/ 는 아직 아래 두 반영분을 담지 못했습니다** — ① 완충지대(6~8해리)를
-> 학습 입력 이력으로 사용(기본값 전환), ② SV10 위험도의 CPA 통과 후 부호
-> 오류 수정. 둘 다 검증 완료·운용 반영됐고(아래 실행 명령이 현재 기준입니다),
-> docs 서술 갱신은 남은 작업입니다.
+> **docs/ 는 아직 옛 라벨("등속 투영 진입": DCPA≤0.3 & TCPA≤15 로 진입 판정, 지평 3/5/10/15)
+> 기준입니다.** 지금 파이프라인은 위의 실제 근접 사건 라벨이고, SV10 위험도(피처셋 C)는
+> 운용에서 뺐습니다. docs 서술 갱신은 남은 작업입니다.
 
 - 압축 진행 보고: [brief/report.md](brief/report.md)
 - 발표 자료(PPTX) 빌드: [deck/](deck/) — `docs/1-data.md` ~ `docs/6-results.md` 를 입력으로 씁니다
@@ -47,55 +83,51 @@ python -m vts.normalize --grid 15 --dry-run
 python -m vts.dedup --report-only
 python -m vts.dedup --report reports/dedup.json
 
-# 페어링(8해리, 세션 반경보다 넓게 — 완충지대 확보) -> 세션화(6해리) -> 라벨
+# 페어링(8해리, 세션 반경보다 넓게 — 완충지대 확보) -> 세션화(6해리)
 python -m vts.pairing session_9 --radius 8
 python -m vts.sessionize session_9 --radius 6 --gap 180 --min-dur 120
-python -m vts.label session_9 --horizons 3 5 10 15
 
-# 선박 제원 통합(한 번만) -> SV10 위험도. sessionize 다음, dataset 이전
+# 선박 제원 통합(한 번만). 관제대상 판정(라벨)과 제원 피처(학습셋)에 씁니다
 python -m vts.ship_specs
-python -m vts.sv10_risk session_9
 
-# 학습셋 — 기본이 완충지대 사용(6~8해리 구간을 입력 이력으로). 이전 동작은 --no-buffer
-python -m vts.dataset session_9 --k 10 --stride 60
+# 라벨 — 실제 근접 사건. 공식 해안선(data/static, 국립해양조사원 SHP)과 제원이 있어야 합니다.
+# 기본 출력 data/labels_actual (spec.json 에 정의 기록)
+python -m vts.label session_2 session_6 session_9 session_12 session_4 session_7 session_11 session_15   # 8세션 ~2분
 
-# 학습셋 변환 검증 — 미래 정보 누설까지 확인. 완충지대를 썼으면 --pairs-dir 필요
+# 학습셋 — 기본이 data/labels_actual -> data/dataset_actual, 완충지대(6~8해리) 사용.
+# 마스크 프레임 제외, 평시는 미래 15분 확보, 제원 미상 쌍 제외
+python -m vts.dataset                                                     # 8세션 ~10분
+
+# 학습셋 변환 검증 — 시간축·값·라벨 대조, 저장 열만으로 라벨 독립 재계산, 누설 검사
 python -m vts.verify
-python -m vts.verify session_2 --samples 300 --pairs-dir data/pairs
+python -m vts.verify session_2 --samples 300
 
-# 히스테리시스 라벨 — 라벨만 다시 만들고 학습셋은 배열만 갈아끼움 (22초).
-# SV10/완충지대처럼 라벨 외의 것도 바뀌었으면 relabel 대신 dataset 을 다시 돌립니다.
-python -m vts.label --hysteresis --emg-tc 5 --out-dir data/labels_hyst
-python -m vts.dataset --labels-dir data/labels_hyst --out-dir data/dataset_hyst_sv10
-
-# 모델 학습 — τ 라벨, 피처셋 C(제원+SV10) 권장. --select miss 는 best.pt 를
-# 검증 MAE(평시 83.5% 에 지배됨) 대신 경보율을 맞췄을 때의 누락률로 고릅니다
-python -m vts.tcn --label ytau --feat-set C --epochs 20 --select miss \
-    --dataset data/dataset_hyst_sv10 \
-    --ckpt-dir models/tcn_C_sv10_miss --out preds/tcn_C_sv10_miss
+# 모델 학습 — 피처셋 B(항적+제원). --select miss 는 best.pt 를 검증 MAE(평시에 지배됨)
+# 대신 경보율을 맞췄을 때의 누락률로 고릅니다
+python -m vts.tcn --label ytau --feat-set B --epochs 20 --select miss \
+    --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 
 # 재추론만 (원출력 저장 / 학습 없이)
-python -m vts.tcn --label ytau --feat-set C --eval-only --select miss \
-    --dataset data/dataset_hyst_sv10 \
-    --ckpt-dir models/tcn_C_sv10_miss --out preds/tcn_C_sv10_miss
+python -m vts.tcn --label ytau --feat-set B --eval-only --select miss \
+    --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 
 # 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인. 운용 기준은 --knee (무릎 규칙):
-# 누락↔Warning오경보, A재현↔Alarm오경보 두 독립 곡선에서 각각 이상점 최근접점.
-# (예산 방식 --false-ratio 는 Warning 예산이 느슨해 w 가 스윕 바닥까지 내려갔음)
-python -m vts.threshold --pred preds/tcn_C_sv10_miss --dataset data/dataset_hyst_sv10 \
-    --fit-valid --knee --save-preds preds/tcn_C_sv10_miss_op
+# 누락↔Warning오경보, A재현↔Alarm오경보 두 독립 곡선에서 각각 이상점 최근접점
+python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --knee \
+    --save-preds preds/tcn_B_actual_op
 
-# 평가 — 모델 종류 무관
-python -m vts.evaluate --pred preds/tcn_C_sv10_miss_op --label ytau \
-    --dataset data/dataset_hyst_sv10 \
+# 평가 — 모델 종류 무관. [9b] 사건 예고 시간(사건마다 첫 경보가 T* 보다 얼마나 앞섰나)을 함께 냅니다
+python -m vts.evaluate --pred preds/tcn_B_actual_op --label ytau \
     --sessions session_4 session_7 session_11 session_15
 
-# LightGBM 베이스라인 (비교용. 현재 운용 경로는 아님)
+# LightGBM 베이스라인 (비교용. 운용 경로는 아님)
 python -m vts.lgbm --cache                    # 통계 피처만 추출
-python -m vts.lgbm --label ytau --feat-set C
+python -m vts.lgbm --feat-set B
 ```
 
 모든 임계값은 CLI 인자로 노출되어 있어 코드 수정 없이 재실험할 수 있습니다.
+`--label y`(옛 구간최대 라벨)는 `horizons` 가 있는 옛 학습셋에서만 동작하고, 새 학습셋에서는
+오류로 멈춥니다 — 대체값으로 넘어가지 않습니다.
 
 ### 단위 규약
 
@@ -105,7 +137,7 @@ python -m vts.lgbm --label ytau --feat-set C
 |---|---|---|---|
 | 거리 | nm | `_nm` | `rng_nm`, `dcpa_nm` |
 | 속력·접근속도·상대속도 | kt | `_kt` | `sog`, `range_rate_kt` |
-| 시간 (TCPA, τ) | 분 | `_min` | `tcpa_min`, `tau_min` |
+| 시간 (TCPA, τ') | 분 | `_min` | `tcpa_min`, `tau_min` |
 | 방위·침로 | deg | | `brg_rel_ab`, `cog` |
 | 길이 (제원) | m | | `loa`, `beam` |
 | 수신 간격 | 초 | | `gap_before` |
@@ -130,7 +162,8 @@ uv sync
 Python >= 3.11. 주요 의존성: duckdb, polars, pandas, numpy, scipy, pyarrow,
 matplotlib, torch(cu121), jupyter.
 
-전처리·정규화·세션화·라벨은 **DuckDB(CPU)** 로, 페어링은 **scipy cKDTree + numpy(CPU)** 로
-동작합니다. 전 세션 정규화가 24코어 기준 수십 초 규모라 이 단계는 GPU 이식의 실익이 없습니다.
+전처리·정규화·세션화는 **DuckDB(CPU)** 로, 페어링은 **scipy cKDTree + numpy(CPU)** 로,
+라벨은 numpy + DuckDB 로 동작합니다. 전 세션 정규화가 24코어 기준 수십 초 규모라 이 단계는
+GPU 이식의 실익이 없습니다.
 
 GPU 는 TCN 학습에서 씁니다(3080 Ti 12GB 실측). bf16 autocast 기본, 에폭당 41초.

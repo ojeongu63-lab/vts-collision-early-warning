@@ -1,221 +1,234 @@
-"""VTS 등급 + 라벨 생성 — 조우 프레임 -> 학습 라벨.
+"""VTS 라벨 생성 — 조우 프레임 -> 실제 근접 사건 라벨.
 
-두 가지 라벨을 함께 만듭니다.
+사건 = 두 선박이 CLOSE_X(0.5nm) 안에 연속으로 머문 구간에서 최소 거리가 CLOSE_D(0.3nm)
+이하인 것. T* = 최소 거리 시각, τ' = T* 까지 남은 시간. 등급은 τ' 하나로 정합니다 —
+IALA G1110 2.3 이 세 등급을 같은 위험에 대한 회피 여유의 차이로 두기 때문입니다.
 
-**구간최대 라벨** `y_h{H}` — [t, t+H] 구간의 최대 등급. 등급 자체는 DCPA/TCPA
-임계로 정하고, 지평별로 하나씩 나옵니다.
+    Warning    5 < τ' ≤ WARN_MAX(15분)       "sufficient manoeuvring space to avoid"
+    Alarm      0 < τ' ≤ ALARM_MIN(5분),      "minimum time and manoeuvring space"
+               그리고 T* 뒤 CLOSE_X 안에 머무는 동안(≤ HOLD_MAX 5분)
+    Emergency  τ' ≤ E_MIN(2분) 또는 거리 ≤ CLOSE_D   "not able to avoid"
+    평시       그 밖. T* 뒤 유지가 끝나면 τ' 없음
 
-**도달시간 라벨** `y_tau` / `tau_min` — 근접상황 진입까지 남은 시간으로 등급을
-매깁니다. IALA G1110 2.3 이 세 등급을 같은 위험(shallow water)에 대해 회피
-여유로만 구분하기 때문입니다.
+등속 투영(DCPA/TCPA)은 라벨에 쓰지 않고 입력 피처와 CV 베이스라인(cv_tau/cv_ytau)으로만
+남깁니다. 근거(학습 4세션 실측): 투영 "진입"(DCPA≤0.3 & TCPA≤15)의 41~51% 가 실제로는
+0.5nm 안에 못 들어오고(진입 순간 거리 중앙 1.7nm·TCPA 11분), 통과 거리 5분위는 두 척 길이
+합 250m 까지 0.16~0.28nm 로 크기와 무관합니다 → 거리 임계는 하나(0.3).
 
-    Warning    "sufficient manoeuvring space to avoid"
-    Alarm      "minimum time and manoeuvring space to avoid"
-    Emergency  "not able to avoid"
+범위 = 관제대상선박(선박교통관제법 제13조) 한 척 이상 포함 쌍. 그 밖의 쌍과 제외 규칙
+(R1 중복 트랙 · R2 동행 · R3 공식 해안선 교차 · R4 이미 붙어서 시작 · R5c 접현)에 걸린
+구간은 마스크 y=-1 (mask_reason) — 평시가 아니라 표본에서 빠집니다. R5 예선류 일반은
+유지합니다(데이터상 대부분 이동 중 근접).
 
-구간최대는 13분 내내 Emergency 로 평평해져 긴급성의 변화가 사라지는 반면,
-도달시간은 시간이 흐르면 등급이 자연히 올라갑니다. 임계도 6개(DCPA 3 x TCPA 3)
-에서 3개(D_c, T_c, T_req)로 줄어듭니다.
-
-**진입 판정에 DCPA 조건이 필요합니다.** TCPA 만으로 사건을 정의하면 등속직진
-공식이 82% 를 맞혀 예측 문제가 성립하지 않습니다(실측). DCPA 는 기동으로만
-변하므로 CV 재현율이 32% 로 떨어집니다.
-
-Warning 상한 15분은 실측 근거입니다. tau 20분을 넘으면 DCPA 3분 변화가 양수로
-뒤집혀(멀어지는 중) 예측 신호가 사라집니다.
-
-윈도우는 반드시 시간 기준(RANGE)입니다. 프레임 간격이 균일하지 않으므로
-인덱스 슬라이싱(ROWS)을 쓰면 지평이 틀어집니다.
-
-CV 베이스라인도 함께 생성합니다. 등속직진 가정에서는 t+H 등급이 결정론적으로
-계산되므로, 모델은 이 베이스라인을 이겨야만 존재 가치가 있습니다.
+라벨은 저장 열(tau_min · rng_nm · event_id · t_star · mask_reason)만으로 재계산됩니다.
+verify.py [E2] 가 그 규칙을 독립 구현해 대조합니다.
 
 출력
-    <name>_labels.parquet
-
-**진입에는 히스테리시스가 필요합니다**(`--hysteresis`). 진입 판정이 프레임마다
-독립이면 DCPA 가 임계를 미세하게 오갈 때 등급이 뒤집힙니다 — 실측에서 0.291 과
-0.309 사이(18m 차이)에서 3<->2 가 반복됐고 한 세션 최대 258 회였습니다.
-그 깜빡임은 위험하지 않은 조우의 잡음이 아닙니다. 켜짐 11회 이상 세션은 78.1%
-가 실제로 0.3nm 안으로 들어옵니다(켜짐 1회 세션은 27.0%) — 즉 가장 잘 배워야
-할 구간의 학습 신호가 가장 심하게 망가져 있습니다.
-
-유지 구간의 등급은 Alarm 입니다. Emergency 로 두면 E 가 3.10% -> 5.68% 로 뛰어
-W+A 합계를 넘고 등급 체계가 평시/E 2단계로 무너집니다.
+    <out-dir>/spec.json                     정의 기록 (dataset/verify/검토 서버가 읽음)
+    <out-dir>/<name>/<name>_labels.parquet  원본 프레임 열 + scope, event_id, t_star, tau_min,
+                                            y_tau, mask_reason, cv_tau, cv_ytau, hist_sec, future_sec
 
 사용법
-    python -m vts.label
-    python -m vts.label session_9 --horizons 3 5 10 15
-    python -m vts.label --emg 0.2 5 --alm 0.3 10 --wrn 0.5 15
-    python -m vts.label --t-req 3          # 관제 개입시간 민감도
-    python -m vts.label --hysteresis --out-dir data/labels_hyst
+    python -m vts.label                                   # data/sessions -> data/labels_actual
+    python -m vts.label session_2 session_6 session_9 session_12
+    python -m vts.label --no-scope --no-coast             # 범위·육지 규칙을 끄고 민감도 확인
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
 import duckdb
+import numpy as np
+import pandas as pd
+
+from vts.geo import Coast, enu
+from vts.units import KT_MS
 
 ROOT = Path(__file__).resolve().parents[2]
-
-HORIZONS = [3, 5, 10, 15]     # 분
-EMG = (0.2, 5.0)              # DCPA nm, TCPA 분
-ALM = (0.3, 10.0)
-WRN = (0.5, 15.0)
-SMOOTH_SEC = 15               # 등급 평활 반폭. 단발 스파이크 제거
 GRADE_NAMES = ["평시", "Warning", "Alarm", "Emergency"]
 
-# --- 도달시간 라벨 -----------------------------------------------------------
-TAU_DC = 0.3       # nm.  근접상황 진입 DCPA. 기존 ALM 임계와 동일
-TAU_TC = 15.0      # 분.  진입 TCPA 상한. 페어링 8nm/25kt 의 물리적 상한 19분 안
-T_REQ = 5.0        # 분.  관제 개입 소요(인지+VHF+항해사 판단). 근거 미확립 —
-                   #      SV10 Ts 는 선박 선회시간만 담고 관제 개입은 범위 밖.
-                   #      민감도 분석용 파라미터로 두고 3/5/8 비교.
-WARN_MAX = 15.0    # 분.  Warning 상한. tau 20분 초과 구간은 DCPA 3분변화가
-                   #      양수로 뒤집혀(멀어지는 중) 예측 신호가 없음(실측).
-EXIT_DC = 0.5      # nm.  히스테리시스 이탈 DCPA. 기존 WRN 임계와 동일
-EXIT_TC = 20.0     # 분.  히스테리시스 이탈 TCPA
+# --- 사건 · 등급 ---------------------------------------------------------------
+CLOSE_D = 0.3      # nm.  실제 근접 기준 (모든 급에서 통과거리 상위 5~8%)
+CLOSE_X = 0.5      # nm.  근접 구간 경계 · 통과 뒤 유지 거리
+WARN_MAX = 15.0    # 분.  Warning 상한. 페어링 8nm/25kt 의 물리적 상한 19분 안
+ALARM_MIN = 5.0    # 분.  Alarm/Warning 경계 (관제 개입 소요: 인지+VHF+항해사 판단)
+E_MIN = 2.0        # 분.  E = 최근접까지 τ' ≤ 2분 또는 거리 ≤ CLOSE_D (정상 조우의 0.3nm 안 체류 중앙값 2.0분)
+HOLD_MAX = 5.0     # 분.  통과 뒤 A 유지 상한 (거리 ≤ CLOSE_X 인 동안)
+RUN_GAP = 180      # 초.  근접 구간을 끊는 결측 공백 (조우세션 공백 기준과 동일)
+# --- 범위: 관제대상선박 근사 (제원 671척 보정, 오분류 3.9%) ---------------------
+TGT_GT = 300
+TGT_LOA = 48       # m.  총톤수 미상일 때
+TGT_TYPES = ("여객", "예선", "도선", "급수", "통선", "유조", "유류", "화학", "가스", "석유")
+# --- 제외 규칙 (사건 단위, 프레임은 마스크 y=-1) ---------------------------------
+DUP_D = 0.03       # nm.  R1 중복 트랙: 최근접 < 0.03 & 같은 침로 & 상대속도<2kt 가 구간의 80%+
+COMP_FRAC = 0.8    #      R2 동행: 구간의 80%+ 상대속도 < 2kt
+START_SEC = 60     # 초.  R4 이미 붙어서 시작: 세션 첫 프레임 ≤ CLOSE_X & 근접이 60초 안에 시작
+ALONG_D, ALONG_MIN = 0.05, 1.0   # R5c 접현: 93m 안 & 상대속도<2kt 가 1분 이상
+MASK_REASONS = ["", "scope", "dup", "comp", "land", "start", "along"]
 
 
-def build_sql(path: str, a) -> str:
-    hs = a.horizons
-    # 히스테리시스 — 진입은 0.3/15 에서 켜고, 확실히 벗어날 때만 끕니다.
-    # 실측에서 DCPA 가 0.291 <-> 0.309 를 오가는 동안 등급이 3<->2 로 뒤집혔고
-    # 한 세션에서 최대 258 회 반복됐습니다. 그 깜빡임은 무해한 잡음이 아니라
-    # 가장 위험한 조우에 몰려 있습니다 — 켜짐 11회 이상 세션은 78.1% 가 실제로
-    # 0.3nm 안으로 들어옵니다(켜짐 1회 세션은 27.0%).
-    #
-    # 유지 구간을 E 가 아니라 A 로 두는 게 핵심입니다. 그냥 두면 E 가
-    # 3.10% -> 5.68% 로 뛰어 W+A 합계를 넘고 등급 체계가 평시/E 2단계로
-    # 무너집니다. "계속 주시하라"가 "긴급"은 아닙니다.
-    # E 의 기준. 기본은 "진입 상태면 E"(기존 라벨 그대로)입니다.
-    #
-    # --emg-tc 를 주면 진입 상태 안에서 TCPA 로 E/A 를 가릅니다. 진입 조건은
-    # DCPA 에 걸려 있고 DCPA 는 프레임마다 튀므로, 그걸 등급 경계로 쓰면
-    # 래칭으로 상태를 안정시켜도 등급이 그대로 깜빡입니다(실측: 라벨 전환이
-    # 1.25 -> 1.37 회/조우 로 오히려 늘었음). TCPA 는 최근접이 다가올수록
-    # 단조 감소해서 튀지 않습니다 — 같은 래칭에서 0.59 회/조우.
-    #
-    # 부수 효과가 하나 더 있습니다. 최근접점을 지나면 TCPA 가 0 이 되는데,
-    # 래칭이 걸려 있으면 이탈(DCPA>0.5)까지 E 가 유지됩니다. 기존 라벨은
-    # 두 배가 가장 가까운 그 순간에 등급이 0 으로 떨어졌습니다.
-    emg = f"tcpa_min <= {a.emg_tc}" if a.emg_tc else "TRUE"
-    ent_h = (f"""COALESCE(last_value(
-            CASE WHEN entered THEN 1
-                 WHEN dcpa_nm > {a.exit_dc} OR tcpa_min > {a.exit_tc} THEN 0
-                 END IGNORE NULLS) OVER (
-            PARTITION BY sid ORDER BY ep
-            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 0) = 1"""
-             if a.hysteresis else "entered")
-    # 구간최대 라벨 — RANGE 로 시간 기준 윈도우
-    ylab = ",\n        ".join(
-        f"MAX(g) OVER (PARTITION BY sid ORDER BY ep "
-        f"RANGE BETWEEN CURRENT ROW AND {h * 60} FOLLOWING)::TINYINT AS y_h{h}"
-        for h in hs)
-    # CV 베이스라인 — 등속직진이면 TCPA만 H만큼 줄고 DCPA는 불변.
-    # 등급은 TCPA 감소에 단조증가하므로 구간최대 = 구간 끝 등급.
-    cvlab = ",\n        ".join(
-        f"CASE WHEN NOT tcpa_valid OR tcpa_min <= 0 THEN 0 "
-        f"ELSE grade_of(dcpa_nm, GREATEST(tcpa_min - {h}, 0.001)) END::TINYINT AS cv_h{h}"
-        for h in hs)
-
-    smooth = (f"CAST(round(median(g0) OVER (PARTITION BY sid ORDER BY ep "
-              f"RANGE BETWEEN {a.smooth} PRECEDING AND {a.smooth} FOLLOWING)) AS TINYINT)"
-              if a.smooth > 0 else "g0")
-
-    return f"""
-WITH f AS (
-    SELECT *, epoch(t)::BIGINT AS ep,
-        CASE WHEN NOT tcpa_valid THEN 0
-             ELSE grade_of(dcpa_nm, tcpa_min) END::TINYINT AS g0
-    FROM read_parquet('{path}')
-),
-sm AS (
-    SELECT * EXCLUDE (g0), {smooth} AS g FROM f
-),
-lab AS (
-    SELECT *,
-        {ylab},
-        {cvlab},
-        (ep - MIN(ep) OVER s)::INTEGER AS hist_sec,
-        (MAX(ep) OVER s - ep)::INTEGER AS future_sec,
-        -- 근접상황 진입 여부. DCPA 조건이 있어야 예측 문제가 성립합니다
-        -- (TCPA 만으로 정의하면 등속직진이 82% 를 맞힘)
-        (dcpa_nm <= {a.dc} AND tcpa_valid AND tcpa_min > 0
-         AND tcpa_min <= {a.tc}) AS entered
-    FROM sm
-    WINDOW s AS (PARTITION BY sid)
-),
-hys AS (
-    -- 히스테리시스가 꺼져 있으면 entered 를 그대로 복사합니다.
-    SELECT *, {ent_h} AS entered_h FROM lab
-),
-tau AS (
-    SELECT *,
-        -- 미래 최초 진입까지 남은 시간(분). 진입이 없으면 NULL.
-        -- ROWS UNBOUNDED FOLLOWING — 지평을 자르지 않아야 tau 분포를 볼 수 있고,
-        -- 등급 경계는 아래에서 정합니다.
-        (MIN(CASE WHEN entered_h THEN ep END) OVER (
-            PARTITION BY sid ORDER BY ep
-            ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) - ep) / 60.0 AS tau_min
-    FROM hys
-),
-cvt AS (
-    SELECT *,
-        -- 등속직진 베이스라인. DCPA 는 불변이고 TCPA 만 1분에 1분씩 줄어드니
-        -- 진입 시점이 결정론적으로 계산됩니다. DCPA 가 이미 조건 밖이면
-        -- 영원히 진입하지 않는 것으로 봅니다(NULL).
-        --
-        -- 유지 상태에는 CV 에도 똑같이 0 을 줍니다. 래칭은 관측만으로 계산되는
-        -- 인과적 상태라 CV 도 쓸 수 있고, 안 주면 베이스라인이 기동 예측 능력과
-        -- 무관한 이유로 불리해져 비교가 무의미해집니다.
-        CASE WHEN entered_h THEN 0.0
-             WHEN NOT tcpa_valid OR tcpa_min <= 0 OR dcpa_nm > {a.dc} THEN NULL
-             ELSE GREATEST(tcpa_min - {a.tc}, 0.0) END AS cv_tau
-    FROM tau
-)
-SELECT * EXCLUDE (ep, tau_min, cv_tau),
-    tau_min::FLOAT AS tau_min,
-    cv_tau::FLOAT AS cv_tau,
-    -- G1110 2.3: 세 등급은 같은 위험에 대한 회피 여유의 차이.
-    CASE WHEN tau_min IS NULL         THEN 0  -- 진입 없음
-         WHEN tau_min = 0 AND {emg}   THEN 3  -- not able to avoid
-         WHEN tau_min = 0             THEN 2  -- 진입 상태이나 여유 있음
-         WHEN tau_min <= {a.t_req}    THEN 2  -- minimum time to avoid
-         WHEN tau_min <= {a.warn_max} THEN 1  -- sufficient space to avoid
-         ELSE 0 END::TINYINT AS y_tau,
-    CASE WHEN cv_tau IS NULL          THEN 0
-         WHEN cv_tau = 0 AND {emg}    THEN 3
-         WHEN cv_tau = 0              THEN 2
-         WHEN cv_tau <= {a.t_req}     THEN 2
-         WHEN cv_tau <= {a.warn_max}  THEN 1
-         ELSE 0 END::TINYINT AS cv_ytau
-FROM cvt
-"""
+def load_specs(path: Path) -> dict:
+    """ship_code -> (gt, loa, ship_type). 관제대상 판정용."""
+    sp = pd.read_parquet(path, columns=["ship_code", "gt", "loa", "ship_type"])
+    out = {}
+    for c, g, l, t in zip(sp["ship_code"], sp["gt"], sp["loa"], sp["ship_type"]):
+        out[str(c)] = (None if pd.isna(g) else float(g), None if pd.isna(l) else float(l), "" if pd.isna(t) else str(t))
+    return out
 
 
-MACRO = f"""
-CREATE OR REPLACE MACRO grade_of(d, tc) AS
-    CASE WHEN tc IS NULL OR tc <= 0 THEN 0
-         WHEN d <= {{emg_d}} AND tc <= {{emg_t}} THEN 3
-         WHEN d <= {{alm_d}} AND tc <= {{alm_t}} THEN 2
-         WHEN d <= {{wrn_d}} AND tc <= {{wrn_t}} THEN 1
-         ELSE 0 END
-"""
+def is_target(code: str, specs: dict) -> bool:
+    gt, loa, ty = specs.get(code, (None, None, ""))
+    return (gt is not None and gt >= TGT_GT) or (gt is None and loa is not None and loa >= TGT_LOA) or any(k in ty for k in TGT_TYPES)
 
 
-def run_session(con, src: Path, out_dir: Path, a) -> dict | None:
+def run_session(con, src: Path, out_dir: Path, a, specs: dict, coast, grid_dir: Path) -> dict | None:
+    """세션 하나를 numpy 로 처리하고 DuckDB 로 원본 프레임 열과 합쳐 씁니다."""
     fp = src / f"{src.name}_frames.parquet"
     if not fp.exists():
         return None
     name = src.name
     t0 = time.time()
-    sql = build_sql(str(fp), a)
-
+    warn_sec, alarm_sec = a.warn_max * 60, ALARM_MIN * 60
+    # 숫자만 numpy 로 (sid 는 정수 색인). 정렬은 (sid, ep).
+    d = con.execute(f"""
+        SELECT dense_rank() OVER (ORDER BY sid) - 1 AS sidx, epoch(t)::BIGINT AS ep, rng_nm, dcpa_nm, tcpa_min, tcpa_valid,
+               rel_speed, hdg_rel_ab
+        FROM read_parquet('{fp}') ORDER BY sid, ep""").df()
+    sids = con.execute(f"SELECT sid, any_value(ship_a) a, any_value(ship_b) b FROM read_parquet('{fp}') GROUP BY sid ORDER BY sid").df()
+    n = len(d)
+    sidx = d.sidx.to_numpy(np.int64); ep = d.ep.to_numpy(np.int64)
+    rng = d.rng_nm.to_numpy(np.float64); rs = d.rel_speed.to_numpy(np.float64) / KT_MS; hd = np.abs(d.hdg_rel_ab.to_numpy(np.float64))
+    dcpa = d.dcpa_nm.to_numpy(np.float64); tcpa = d.tcpa_min.to_numpy(np.float64); tvalid = d.tcpa_valid.to_numpy(bool)
+    newsid = np.r_[True, sidx[1:] != sidx[:-1]]
+    starts = np.flatnonzero(newsid); ends = np.r_[starts[1:], n]
+    sid_t0 = ep[starts]; sid_t1 = ep[ends - 1]
+    hist = ep - sid_t0[sidx]; fut = sid_t1[sidx] - ep
+    rng_first = rng[starts]
+    # 범위: 관제대상 한 척 이상 (sid 단위)
+    scope_sid = np.array([is_target(x, specs) or is_target(y, specs) for x, y in zip(sids.a, sids.b)], bool) if not a.no_scope else np.ones(len(sids), bool)
+    # 근접 구간: rng ≤ CLOSE_X 연속 행. 다른 sid 이거나 사이에 RUN_GAP 넘는 틈이 있으면 새 구간.
+    near = rng <= a.close_x
+    prev_near = np.r_[False, near[:-1]]; prev_ep = np.r_[ep[0], ep[:-1]]
+    run_start = near & (newsid | ~prev_near | ((ep - prev_ep) > RUN_GAP))
+    run_id = np.cumsum(run_start) - 1
+    nrun = int(run_start.sum())
+    idx_near = np.flatnonzero(near)
+    rid = run_id[idx_near]
+    # 구간 통계 (reduceat — 구간은 연속 블록)
+    blk = np.flatnonzero(np.r_[True, rid[1:] != rid[:-1]])
+    r_rmin = np.minimum.reduceat(rng[idx_near], blk) if nrun else np.array([])
+    cnt = np.diff(np.r_[blk, len(idx_near)])
+    lt2 = (rs[idx_near] < 2).astype(float); same = ((hd[idx_near] < 15) | (hd[idx_near] > 345)).astype(float)
+    along = ((rng[idx_near] < ALONG_D) & (rs[idx_near] < 2)).astype(float)
+    r_lt2 = np.add.reduceat(lt2, blk) / cnt; r_same = np.add.reduceat(same, blk) / cnt
+    r_along_min = np.add.reduceat(along, blk) * 10 / 60.0
+    r_sidx = sidx[idx_near][blk]; r_hist0 = hist[idx_near][blk]
+    # T* = 구간 안 최소거리 행 (첫 최소)
+    r_imin = np.empty(nrun, np.int64)
+    for k in range(nrun):
+        lo = blk[k]; hi = blk[k + 1] if k + 1 < nrun else len(idx_near)
+        seg = idx_near[lo:hi]
+        r_imin[k] = seg[np.argmin(rng[seg])]
+    is_event = r_rmin <= a.close_d
+    # 제외 규칙
+    dup = is_event & (r_rmin < DUP_D) & (r_same >= COMP_FRAC) & (r_lt2 >= COMP_FRAC)
+    comp = is_event & (r_lt2 >= COMP_FRAC) & ~dup
+    start = is_event & (r_hist0 < START_SEC) & (rng_first[r_sidx] <= a.close_x)
+    alng = is_event & (r_along_min >= ALONG_MIN)
+    land = np.zeros(nrun, bool)
+    ev_idx = np.flatnonzero(is_event)
+    if len(ev_idx) and coast is not None:
+        q = pd.DataFrame({"a": sids.a.to_numpy()[r_sidx[ev_idx]], "b": sids.b.to_numpy()[r_sidx[ev_idx]],
+                          "t": pd.to_datetime(ep[r_imin[ev_idx]], unit="s"), "k": ev_idx})
+        con.register("_q", q)
+        pos = con.execute(f"""SELECT q.k, ga.lat la_a, ga.lon lo_a, gb.lat la_b, gb.lon lo_b FROM _q q
+            LEFT JOIN read_parquet('{grid_dir}/{name}/*.parquet') ga ON ga.SHIP_CODE = q.a AND ga.t = q.t
+            LEFT JOIN read_parquet('{grid_dir}/{name}/*.parquet') gb ON gb.SHIP_CODE = q.b AND gb.t = q.t""").df()
+        con.unregister("_q")
+        for r in pos.itertuples():
+            if pd.notna(r.la_a) and pd.notna(r.la_b) and coast.cross_latlon(r.la_a, r.lo_a, r.la_b, r.lo_b):
+                land[r.k] = True
+    scope_run = scope_sid[r_sidx]
+    reason_run = np.zeros(nrun, np.int8)      # MASK_REASONS 색인
+    reason_run[is_event & ~scope_run] = 1
+    for code, m in ((2, dup), (3, comp), (4, land), (5, start), (6, alng)):
+        reason_run[(reason_run == 0) & m & scope_run] = code
+    valid = is_event & scope_run & (reason_run == 0)
+    # ---- 프레임 라벨 ----
+    y = np.zeros(n, np.int8); tau = np.full(n, np.nan); reason = np.zeros(n, np.int8); event_id = np.full(n, -1, np.int64); tstar_f = np.full(n, -1, np.int64)
+    has = np.zeros(n, bool); nt = np.full(n, np.nan); tau_sec = np.full(n, np.nan)
+    # τ': 같은 sid 안 다음 유효 사건의 T* 까지
+    vr = np.flatnonzero(valid)
+    if len(vr):
+        evdf = pd.DataFrame({"sidx": r_sidx[vr], "tstar": ep[r_imin[vr]], "run": vr}).sort_values("tstar")
+        fr = pd.DataFrame({"sidx": sidx, "ep": ep, "i": np.arange(n)}).sort_values("ep")
+        m = pd.merge_asof(fr, evdf, left_on="ep", right_on="tstar", by="sidx", direction="forward")
+        m = m.sort_values("i")
+        nt = m.tstar.to_numpy(np.float64)
+        has = ~np.isnan(nt)
+        tau_sec = np.where(has, nt - ep, np.nan)
+        tau = tau_sec / 60.0
+        y[has & (tau_sec > alarm_sec) & (tau_sec <= warn_sec)] = 1
+        y[has & (tau_sec > 0) & (tau_sec <= alarm_sec)] = 2
+        y[has & (tau_sec >= 0) & (tau_sec <= E_MIN * 60)] = 3
+        # 사건 구간 안, T* 뒤 = 사건 진행 중(τ'=0): CLOSE_X 안 A 유지(상한 HOLD_MAX), 거리 ≤ CLOSE_D 면 E,
+        # 유지가 끝나면 평시(τ' 없음). 같은 구간(≤ CLOSE_X)에 머무는 동안은 다음 사건을 미리 보지 않습니다 —
+        # 라벨이 저장 열(tau_min·rng_nm·event_id·t_star·mask_reason)만으로 재계산되어야 verify 가 독립 검증할 수 있습니다.
+        in_valid = near & valid[np.clip(run_id, 0, max(nrun - 1, 0))] if nrun else np.zeros(n, bool)
+        ts_run = np.full(nrun, -1, np.int64); ts_run[vr] = ep[r_imin[vr]]
+        ts_f = np.where(in_valid, ts_run[np.clip(run_id, 0, max(nrun - 1, 0))], -1)
+        post = in_valid & (ep > ts_f)
+        y[post] = 0
+        y[post & ((ep - ts_f) <= HOLD_MAX * 60)] = 2
+        y[in_valid & (rng <= a.close_d)] = 3
+        event_id[in_valid] = run_id[in_valid]; tstar_f[in_valid] = ts_f[in_valid]
+        tau[post] = np.where(y[post] > 0, 0.0, np.nan)
+    # 마스크: 범위 밖 sid 전부, 제외 사건 구간 프레임
+    reason[~scope_sid[sidx]] = 1
+    excl = near & (reason_run[np.clip(run_id, 0, max(nrun - 1, 0))] >= 2) if nrun else np.zeros(n, bool)
+    sel = excl & (reason == 0)
+    if sel.any():
+        reason[sel] = reason_run[run_id[sel]]
+    # R3 프레임 단위: 라벨이 붙는 프레임·사건 구간 프레임에서 두 척 연결선이 공식 해안선과 교차하면 마스크(land).
+    # 예고 프레임이라도 사이에 방파제가 있으면 그 순간의 DCPA/TCPA 는 물리적으로 무의미하고 관제사에게도 경보가 아니므로.
+    if coast is not None:
+        in_ev_run = near & is_event[np.clip(run_id, 0, max(nrun - 1, 0))] if nrun else np.zeros(n, bool)
+        chk = np.flatnonzero(((y > 0) | in_ev_run) & (reason == 0))
+        if len(chk):
+            qf = pd.DataFrame({"a": sids.a.to_numpy()[sidx[chk]], "b": sids.b.to_numpy()[sidx[chk]], "t": pd.to_datetime(ep[chk], unit="s"), "k": chk})
+            con.register("_qf", qf)
+            posf = con.execute(f"""SELECT q.k, ga.lat la_a, ga.lon lo_a, gb.lat la_b, gb.lon lo_b FROM _qf q
+                LEFT JOIN read_parquet('{grid_dir}/{name}/*.parquet') ga ON ga.SHIP_CODE = q.a AND ga.t = q.t
+                LEFT JOIN read_parquet('{grid_dir}/{name}/*.parquet') gb ON gb.SHIP_CODE = q.b AND gb.t = q.t""").df()
+            con.unregister("_qf")
+            la_a, lo_a, la_b, lo_b = posf.la_a.to_numpy(), posf.lo_a.to_numpy(), posf.la_b.to_numpy(), posf.lo_b.to_numpy()
+            kk = posf.k.to_numpy()
+            ax_, ay_ = enu(np.nan_to_num(la_a), np.nan_to_num(lo_a)); bx_, by_ = enu(np.nan_to_num(la_b), np.nan_to_num(lo_b))
+            okp = ~(np.isnan(la_a) | np.isnan(la_b))
+            hit = np.array([bool(okp[i]) and coast.cross(ax_[i], ay_[i], bx_[i], by_[i]) for i in range(len(kk))])
+            reason[kk[hit]] = 4
+    y[reason > 0] = -1; tau[reason > 0] = np.nan
+    # CV 베이스라인: 등속 투영으로 warn_max 안에 거리 ≤ CLOSE_D 도달 → 그 TCPA 가 cv_tau
+    cv_ok = tvalid & (tcpa > 0) & (tcpa <= a.warn_max) & (dcpa <= a.close_d)
+    cv_tau = np.where(cv_ok, tcpa, np.nan)
+    cvy = np.zeros(n, np.int8)
+    cvy[cv_ok] = 1; cvy[cv_ok & (tcpa <= ALARM_MIN)] = 2; cvy[cv_ok & (tcpa <= E_MIN)] = 3; cvy[rng <= a.close_d] = 3
+    cvy[reason > 0] = -1
+    # ---- 합쳐 쓰기 (DuckDB): 원본 프레임 열 + 라벨 열 ----
+    res = pd.DataFrame({"sidx": sidx, "ep": ep, "hist_sec": hist.astype(np.int32), "future_sec": fut.astype(np.int32),
+                        "scope": scope_sid[sidx], "event_id": event_id, "t_star": tstar_f, "tau_min": tau.astype(np.float32), "y_tau": y,
+                        "mask_reason": np.array(MASK_REASONS)[reason], "cv_tau": cv_tau.astype(np.float32), "cv_ytau": cvy})
+    con.register("_res", res); con.register("_sids", sids[["sid"]].reset_index().rename(columns={"index": "sidx"}))
+    sql = f"""
+    WITH f AS (SELECT f.*, epoch(f.t)::BIGINT AS ep FROM read_parquet('{fp}') f)
+    SELECT f.* EXCLUDE (ep), r.hist_sec, r.future_sec, r.scope, r.event_id, CASE WHEN r.t_star < 0 THEN NULL ELSE r.t_star END AS t_star,
+           r.tau_min, r.y_tau, r.mask_reason, r.cv_tau, r.cv_ytau
+    FROM f JOIN _sids s ON s.sid = f.sid JOIN _res r ON r.sidx = s.sidx AND r.ep = f.ep"""
     if a.dry_run:
         con.execute(f"CREATE OR REPLACE TEMP VIEW _l AS {sql}")
         rel = "_l"
@@ -225,62 +238,28 @@ def run_session(con, src: Path, out_dir: Path, a) -> dict | None:
         out = dst / f"{name}_labels.parquet"
         con.execute(f"COPY ({sql}) TO '{out}' (FORMAT PARQUET, COMPRESSION ZSTD)")
         rel = f"read_parquet('{out}')"
-
-    n = con.sql(f"SELECT COUNT(*) FROM {rel}").fetchone()[0]
-    gd = con.sql(f"SELECT g, COUNT(*) c FROM {rel} GROUP BY 1 ORDER BY 1").fetchall()
+    con.unregister("_res"); con.unregister("_sids")
+    chk = con.sql(f"SELECT count(*) FROM {rel}").fetchone()[0]
+    assert chk == n, f"{name}: 출력 {chk} != 입력 {n}"
     sec = round(time.time() - t0, 1)
-
+    # ---- 리포트 ----
+    n_ev = int(is_event.sum()); n_in = int((is_event & scope_run).sum())
+    rc = {MASK_REASONS[k]: int(((reason_run == k) & is_event & scope_run).sum()) for k in range(2, 7)}
+    n_valid = int(valid.sum())
     print(f"\n{'=' * 74}\n  {name}   ({sec}s)\n{'=' * 74}")
-    print(f"  프레임 {n:,}")
-    print("  현재등급  " + "  ".join(
-        f"{GRADE_NAMES[g]} {c / n * 100:.2f}%" for g, c in gd))
-
-    for h in a.horizons:
-        r = con.sql(f"""
-            SELECT
-              ROUND(100.0*AVG(CASE WHEN y_h{h}=0 THEN 1 ELSE 0 END),2),
-              ROUND(100.0*AVG(CASE WHEN y_h{h}=1 THEN 1 ELSE 0 END),2),
-              ROUND(100.0*AVG(CASE WHEN y_h{h}=2 THEN 1 ELSE 0 END),2),
-              ROUND(100.0*AVG(CASE WHEN y_h{h}=3 THEN 1 ELSE 0 END),2),
-              ROUND(100.0*AVG(CASE WHEN y_h{h}=cv_h{h} THEN 1 ELSE 0 END),2),
-              SUM(CASE WHEN future_sec >= {h * 60} THEN 1 ELSE 0 END)
-            FROM {rel}
-        """).fetchone()
-        print(f"  H={h:>2}분  평시 {r[0]:5.2f}%  W {r[1]:5.2f}%  A {r[2]:5.2f}%  "
-              f"E {r[3]:5.2f}%   CV일치 {r[4]:5.2f}%   가용 {r[5]:,}")
-
-    t = con.sql(f"""
-        SELECT
-          ROUND(100.0*AVG(CASE WHEN y_tau=0 THEN 1 ELSE 0 END),2),
-          ROUND(100.0*AVG(CASE WHEN y_tau=1 THEN 1 ELSE 0 END),2),
-          ROUND(100.0*AVG(CASE WHEN y_tau=2 THEN 1 ELSE 0 END),2),
-          ROUND(100.0*AVG(CASE WHEN y_tau=3 THEN 1 ELSE 0 END),2),
-          ROUND(100.0*AVG(CASE WHEN entered THEN 1 ELSE 0 END),2),
-          ROUND(100.0*AVG(CASE WHEN tau_min IS NOT NULL THEN 1 ELSE 0 END),2),
-          ROUND(MEDIAN(tau_min), 1),
-          ROUND(100.0*AVG(CASE WHEN y_tau=cv_ytau THEN 1 ELSE 0 END),2),
-          ROUND(100.0*SUM(CASE WHEN y_tau>0 AND cv_ytau>0 THEN 1 ELSE 0 END)
-                / NULLIF(SUM(CASE WHEN y_tau>0 THEN 1 ELSE 0 END),0),2),
-          ROUND(MEDIAN(ABS(cv_tau - tau_min)), 2)
-        FROM {rel}
-    """).fetchone()
-    print(f"  tau라벨  평시 {t[0]:5.2f}%  W {t[1]:5.2f}%  A {t[2]:5.2f}%  "
-          f"E {t[3]:5.2f}%   현재진입 {t[4]:.2f}%  언젠가진입 {t[5]:.2f}%  "
-          f"tau중앙 {t[6]}분")
-    print(f"  CV(tau)  등급일치 {t[7]:.2f}%  경보재현 {t[8]}%  "
-          f"|tau오차| 중앙 {t[9]}분")
-
-    # 라벨 안정성 — 세션당 진입이 몇 번 켜졌다 꺼지는가.
-    k = con.sql(f"""
-        WITH a AS (SELECT sid, entered_h AS e,
-                          LAG(entered_h) OVER (PARTITION BY sid ORDER BY t) pe
-                   FROM {rel}),
-        r AS (SELECT sid, SUM(CASE WHEN e AND (pe IS NULL OR NOT pe) THEN 1 ELSE 0 END) k
-              FROM a GROUP BY sid)
-        SELECT ROUND(AVG(k), 2), MAX(k), SUM(CASE WHEN k >= 4 THEN 1 ELSE 0 END)
-        FROM r WHERE k >= 1
-    """).fetchone()
-    print(f"  진입켜짐  평균 {k[0]}회/세션  최대 {k[1]}회  4회이상 {k[2]:,}세션")
+    print(f"  프레임 {n:,}  조우세션 {len(sids):,} (관제대상 포함 {int(scope_sid.sum()):,})")
+    print(f"  실제 근접 사건 {n_ev:,} → 관제대상 포함 {n_in:,} → 제외 " + " ".join(f"{k} {v}" for k, v in rc.items()) + f" → 유효 {n_valid:,}")
+    tot_lab = int((y >= 0).sum())
+    print("  등급(마스크 제외)  " + "  ".join(f"{GRADE_NAMES[gi]} {100 * (y == gi).sum() / max(tot_lab, 1):.2f}%" for gi in range(4))
+          + f"   마스크 {100 * (y < 0).sum() / n:.1f}% (" + ", ".join(f"{MASK_REASONS[k]} {(reason == k).sum():,}" for k in range(1, 7) if (reason == k).any()) + ")")
+    if n_valid:
+        # 사건별 예고 시간 = 그 사건을 다음 사건으로 보는(next T* 가 같은) 첫 경보 프레임부터 T* 까지
+        pre_mask = (y > 0) & has & (tau_sec > 0)
+        first_pre = pd.DataFrame({"ts": nt[pre_mask].astype(np.int64), "ep": ep[pre_mask]}).groupby("ts").ep.min()
+        lead = np.array([(ep[r_imin[k]] - first_pre.get(ep[r_imin[k]], ep[r_imin[k]])) / 60.0 for k in vr])
+        print(f"  사건 예고 시간  중앙 {np.median(lead):.1f}분  ≥5분 {100 * (lead >= 5).mean():.0f}%  ≥10분 {100 * (lead >= 10).mean():.0f}%  예고 0 {100 * (lead == 0).mean():.0f}%")
+        pre = (y > 0) & (tau > 0)
+        print(f"  예고 프레임 {int(pre.sum()):,} 중 CV 도 예고 {100 * (cvy[pre] > 0).mean():.1f}%")
     return {"session": name, "n": n, "sec": sec}
 
 
@@ -289,38 +268,27 @@ def main() -> int:
     p.add_argument("sessions", nargs="*")
     p.add_argument("--data-dir", default=str(ROOT / "data"))
     p.add_argument("--in-dir", default=None, help="기본: <data-dir>/sessions")
-    p.add_argument("--out-dir", default=None, help="기본: <data-dir>/labels")
-    p.add_argument("--horizons", type=int, nargs="+", default=HORIZONS)
-    p.add_argument("--emg", type=float, nargs=2, default=EMG, metavar=("NM", "MIN"))
-    p.add_argument("--alm", type=float, nargs=2, default=ALM, metavar=("NM", "MIN"))
-    p.add_argument("--wrn", type=float, nargs=2, default=WRN, metavar=("NM", "MIN"))
-    p.add_argument("--smooth", type=int, default=SMOOTH_SEC,
-                   help="등급 평활 반폭(초). 0이면 끔")
-    p.add_argument("--dc", type=float, default=TAU_DC,
-                   help="근접상황 진입 DCPA(nm)")
-    p.add_argument("--tc", type=float, default=TAU_TC,
-                   help="근접상황 진입 TCPA 상한(분)")
-    p.add_argument("--t-req", type=float, default=T_REQ,
-                   help="Alarm/Warning 경계(분). 관제 개입 소요시간")
-    p.add_argument("--warn-max", type=float, default=WARN_MAX,
-                   help="Warning 상한(분)")
-    p.add_argument("--hysteresis", action="store_true",
-                   help="진입 래칭. 한 번 진입하면 이탈 조건까지 유지")
-    p.add_argument("--exit-dc", type=float, default=EXIT_DC,
-                   help="히스테리시스 이탈 DCPA(nm)")
-    p.add_argument("--exit-tc", type=float, default=EXIT_TC,
-                   help="히스테리시스 이탈 TCPA(분)")
-    p.add_argument("--emg-tc", type=float, default=None,
-                   help="E 는 TCPA 가 이 값 이하일 때만. 생략하면 진입 상태 전체가 E")
+    p.add_argument("--out-dir", default=None, help="기본: <data-dir>/labels_actual")
+    p.add_argument("--close-d", type=float, default=CLOSE_D, help="실제 근접 기준 거리(nm)")
+    p.add_argument("--close-x", type=float, default=CLOSE_X, help="근접 구간 경계·통과 뒤 유지 거리(nm)")
+    p.add_argument("--warn-max", type=float, default=WARN_MAX, help="Warning 상한(분)")
+    p.add_argument("--no-scope", action="store_true", help="관제대상 범위 적용 안 함")
+    p.add_argument("--specs", default=str(ROOT / "data/static/ship_specs.parquet"), help="제원(관제대상 판정)")
+    p.add_argument("--grid-dir", default=None, help="격자 디렉터리(육지 판정 위치). 기본: <data-dir>/grid")
+    p.add_argument("--no-coast", action="store_true", help="육지 가로지름 제외 규칙 끔")
     p.add_argument("--memory", default="8GB")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
 
     data_dir = Path(a.data_dir)
     in_dir = Path(a.in_dir) if a.in_dir else data_dir / "sessions"
-    out_dir = Path(a.out_dir) if a.out_dir else data_dir / "labels"
+    out_dir = Path(a.out_dir) if a.out_dir else data_dir / "labels_actual"
+    grid_dir = Path(a.grid_dir) if a.grid_dir else data_dir / "grid"
     if not in_dir.exists():
         print(f"[error] {in_dir} 없음. sessionize 먼저 실행하세요.", file=sys.stderr)
+        return 1
+    if not Path(a.specs).exists():
+        print(f"[error] {a.specs} 없음. ship_specs 먼저 실행하세요 (관제대상 판정에 필요).", file=sys.stderr)
         return 1
 
     targets = ([in_dir / s for s in a.sessions] if a.sessions
@@ -329,17 +297,26 @@ def main() -> int:
     con = duckdb.connect()
     con.execute(f"SET memory_limit='{a.memory}'")
     con.execute("SET preserve_insertion_order=false")
-    con.execute(MACRO.format(emg_d=a.emg[0], emg_t=a.emg[1],
-                             alm_d=a.alm[0], alm_t=a.alm[1],
-                             wrn_d=a.wrn[0], wrn_t=a.wrn[1]))
 
-    print(f"임계값  E: DCPA<={a.emg[0]}nm & TCPA<={a.emg[1]}분  "
-          f"A: {a.alm[0]}/{a.alm[1]}  W: {a.wrn[0]}/{a.wrn[1]}   평활 ±{a.smooth}s")
-    print(f"tau라벨  진입: DCPA<={a.dc}nm & 0<TCPA<={a.tc}분   "
-          f"A/W 경계 {a.t_req}분   W 상한 {a.warn_max}분")
-    print("히스테리시스  " + (f"켬 — 이탈: DCPA>{a.exit_dc}nm 또는 TCPA>{a.exit_tc}분"
-                              if a.hysteresis else "끔")
-          + (f"   E 기준: TCPA<={a.emg_tc}분" if a.emg_tc else "   E 기준: 진입 상태 전체"))
+    specs = load_specs(Path(a.specs))
+    coast = None if a.no_coast else Coast()
+    if not a.dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "spec.json").write_text(json.dumps({
+            "label_mode": "actual",
+            "event": {"close_d_nm": a.close_d, "close_x_nm": a.close_x, "run_gap_sec": RUN_GAP},
+            "grades": {"warn_max_min": a.warn_max, "alarm_min": ALARM_MIN, "emergency_min": E_MIN, "hold_max_min": HOLD_MAX},
+            "scope": None if a.no_scope else {"gt_min": TGT_GT, "loa_min_if_gt_unknown": TGT_LOA, "types": list(TGT_TYPES)},
+            "exclusions": {"dup": {"rmin_nm": DUP_D, "frac": COMP_FRAC}, "comp": {"frac_relspd_lt2kt": COMP_FRAC},
+                           "land": None if a.no_coast else "official coastline (bridges excluded), per frame + at T*",
+                           "start": {"sec": START_SEC, "first_rng_nm": a.close_x}, "along": {"d_nm": ALONG_D, "min": ALONG_MIN}},
+            "mask_value": -1, "mask_reasons": MASK_REASONS,
+            "cv_baseline": f"등속 외삽으로 {a.warn_max}분 안에 거리 <= {a.close_d}nm 도달하면 cv_tau = TCPA",
+            "columns": ["scope", "event_id", "t_star", "tau_min", "y_tau", "mask_reason", "cv_tau", "cv_ytau", "hist_sec", "future_sec"],
+        }, ensure_ascii=False, indent=2))
+    print(f"실제 근접 사건  거리 ≤{a.close_d}nm (구간 ≤{a.close_x}nm)   W τ'≤{a.warn_max:.0f}분 · A τ'≤{ALARM_MIN:.0f}분 · "
+          f"E τ'≤{E_MIN:.0f}분 또는 거리 ≤{a.close_d}   통과 뒤 A ≤{HOLD_MAX:.0f}분   "
+          f"범위 {'없음' if a.no_scope else '관제대상 포함 쌍'}   제외: dup·comp·{'land·' if coast else ''}start·along (마스크 y=-1)")
 
     tot = 0
     for t in targets:
@@ -347,7 +324,7 @@ def main() -> int:
             print(f"[skip] {t} 없음", file=sys.stderr)
             continue
         try:
-            r = run_session(con, t, out_dir, a)
+            r = run_session(con, t, out_dir, a, specs, coast, grid_dir)
             if r:
                 tot += r["n"]
         except Exception as e:  # noqa: BLE001

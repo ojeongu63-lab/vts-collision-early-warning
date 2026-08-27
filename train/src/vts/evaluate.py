@@ -42,8 +42,7 @@ A 보다 누락이 3.8%p 낮은데(16.6 vs 20.4) macroF1(E제외)은 0.5391 vs
     9. 세션별 (도메인 시프트)
 
 사용법
-    python -m vts.evaluate --pred preds/tcn_hyst_C_op --label ytau \
-        --dataset data/dataset_hyst \
+    python -m vts.evaluate --pred preds/tcn_B_actual_op --label ytau \
         --sessions session_4 session_7 session_11 session_15
     python -m vts.evaluate --pred preds/lgbm --sessions session_4 session_7
 """
@@ -337,6 +336,38 @@ def lead_time(meta: pd.DataFrame, y_near: np.ndarray, p_far: np.ndarray,
     }
 
 
+def event_lead(meta: pd.DataFrame, y: np.ndarray, p: np.ndarray, tau: np.ndarray,
+               horizon_min: float = 15.0, lvl: int = 1) -> dict:
+    """사건 예고 시간 — τ 라벨이 가리키는 사건(T* = ep + τ)마다 모델이 얼마나 일찍 경보를 냈나.
+
+    라벨의 뜻이 "사건까지 남은 시간"이므로 성능도 사건·시간 단위로 봅니다. 사건 = (session, sid, T*).
+    사건마다 T* 이전 horizon 안의 표본(양 방향)에서 예측 등급 >= lvl 인 첫 표본까지의 시간이 예고 시간.
+    없으면 0 (사전 경보 실패). 라벨 자신의 예고 시간(표본으로 가능한 최대)도 같이 냅니다.
+    """
+    mk = _keyed(meta)
+    ep = mk.ep.to_numpy(np.int64)
+    pre = (y > 0) & (tau > 0)
+    if not pre.any():
+        return {}
+    tstar = np.round((ep + tau * 60.0) / 10.0).astype(np.int64) * 10
+    key = mk.session.astype(str) + "|" + mk.sid.astype(str)
+    d = pd.DataFrame({"key": key, "ep": ep, "ts": np.where(pre, tstar, -1), "hit": (p >= lvl) & pre})
+    ev = d[pre].groupby(["key", "ts"]).agg(lab_first=("ep", "min")).reset_index()
+    hit_first = d[d.hit].groupby(["key", "ts"]).ep.min().rename("mod_first").reset_index()
+    ev = ev.merge(hit_first, on=["key", "ts"], how="left")
+    lab_lead = (ev.ts - ev.lab_first) / 60.0
+    mod_lead = np.where(ev.mod_first.notna(), (ev.ts - ev.mod_first.fillna(ev.ts)) / 60.0, 0.0)
+    return {
+        "사건": int(len(ev)),
+        "사전경보율": float((mod_lead > 0).mean()),
+        "예고 중앙(분)": float(np.median(mod_lead)),
+        "≥5분": float((mod_lead >= 5).mean()),
+        "≥10분": float((mod_lead >= 10).mean()),
+        "라벨 예고 중앙(분)": float(np.median(lab_lead)),
+        "라벨 ≥10분": float((lab_lead >= 10).mean()),
+    }
+
+
 # ---- 실행 ------------------------------------------------------------------
 
 def load(ds: Path, names: list[str], pred: Path, hi: int, label: str = "y"):
@@ -374,21 +405,26 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
     ap.add_argument("--dataset", default=None,
-                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--pred", required=True, help="<pred>/<session>.npy")
     ap.add_argument("--sessions", nargs="+", required=True)
-    ap.add_argument("--horizon", type=int, default=10)
-    ap.add_argument("--label", choices=["y", "ytau"], default="y",
-                    help="y 구간최대(지평별) / ytau 도달시간")
+    ap.add_argument("--horizon", type=int, default=10, help="--label y 에서만")
+    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
+                    help="ytau 등급(τ' 기준). y 는 옛 구간최대 학습셋에서만")
     ap.add_argument("--alert-level", type=int, default=2,
                     help="경보로 간주할 등급 하한 (2=Alarm)")
     a = ap.parse_args()
 
-    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
     spec = json.loads((ds / "spec.json").read_text())
-    if a.label == "y" and a.horizon not in spec["horizons"]:
-        print(f"[error] H={a.horizon} 없음. {spec['horizons']}", file=sys.stderr)
-        return 1
+    if a.label == "y":
+        if "horizons" not in spec:
+            print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
+                  f"--label ytau 로 실행하세요", file=sys.stderr)
+            return 1
+        if a.horizon not in spec["horizons"]:
+            print(f"[error] H={a.horizon} 없음. {spec['horizons']}", file=sys.stderr)
+            return 1
     hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
 
     r = load(ds, a.sessions, Path(a.pred), hi, a.label)
@@ -466,6 +502,13 @@ def main() -> int:
               "<pred>/<session>_raw.npy 가\n"
               "   저장돼 있지만 지금 값은 등급을 실수로 회귀한 것이라 "
               "분으로 해석할 수 없습니다)")
+        print("\n[9b] 사건 예고 시간  <- 사건(τ 가 가리키는 T*)마다 첫 경보(W 이상)가 T* 보다 얼마나 앞섰나")
+        for lab, pr in (("모델", p), ("CV", cv)):
+            el = event_lead(M, y, pr, T[:, 0], lvl=1)
+            if el:
+                print(f"  {lab:<5} 사건 {el['사건']:>6,}  사전경보율 {el['사전경보율']:.3f}  "
+                      f"예고 중앙 {el['예고 중앙(분)']:.1f}분  ≥5분 {100 * el['≥5분']:.0f}%  ≥10분 {100 * el['≥10분']:.0f}%"
+                      f"   (라벨 자체: 중앙 {el['라벨 예고 중앙(분)']:.1f}분, ≥10분 {100 * el['라벨 ≥10분']:.0f}%)")
     else:
         y_near = np.concatenate([np.load(ds / n / "Y.npy")[:, 0] for n in a.sessions])
         lt = lead_time(M, y_near, p, a.alert_level)

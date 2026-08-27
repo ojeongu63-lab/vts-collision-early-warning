@@ -20,11 +20,10 @@ E 경계는 손대지 않습니다 — 우리 잣대(누락·오경보)가 E 를
 움직여도 "E 를 A 로"와 "A 를 E 로" 사이만 바뀌며 그 구간이 평평합니다.
 
 사용법
-    python -m vts.threshold --pred preds/tcn_C_sv10_miss --dataset data/dataset_hyst_sv10 \
-        --fit-valid --knee --save-preds preds/tcn_C_sv10_miss_op        # 운용 기준 (2026-08-25)
-    python -m vts.threshold --pred preds/tcn_hyst_C --dataset data/dataset_hyst \
-        --fit-valid --false-ratio 2.0 2.0 --save-preds preds/tcn_hyst_C_op
-    python -m vts.threshold --pred preds/tcn_hyst_C --sweep --target-false 3.0
+    python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --knee \
+        --save-preds preds/tcn_B_actual_op                            # 운용 기준 (무릎 규칙)
+    python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --false-ratio 2.0 2.0 \
+        --save-preds preds/tcn_B_actual_op
 """
 
 from __future__ import annotations
@@ -206,7 +205,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
     ap.add_argument("--dataset", default=None,
-                    help="학습셋 디렉터리. 기본 <data-dir>/dataset")
+                    help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--pred", required=True)
     ap.add_argument("--sessions", nargs="+", default=EVAL)
     ap.add_argument("--base-th", type=float, nargs=3, default=None,
@@ -237,7 +236,7 @@ def main() -> int:
                     help="신규 임계로 자른 등급을 DIR 에 저장 (evaluate.py 용)")
     a = ap.parse_args()
 
-    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset"
+    ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
     ckd = ROOT / "models" / Path(a.pred).name
     if a.fit_valid:
         r, y, cv, meta = load_valid(ds, ckd)
