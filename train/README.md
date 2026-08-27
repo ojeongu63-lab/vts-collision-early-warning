@@ -126,6 +126,11 @@ python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --knee \
 python -m vts.evaluate --pred preds/tcn_B_actual_op --label ytau \
     --sessions session_4 session_7 session_11 session_15
 
+# 스트리밍 판정 — 원본 트랙 스트림을 3초 틱으로 흘려 넣어 온라인 판정(외삽·8nm 페어링·10초 슬롯 이력·
+# 관제대상 포함 쌍만·이력 min_fill 부터). 판정 표 + 콘솔 프레임 → reports/stream/. --compare 로 배치 예측과 대조
+python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3
+python -m vts.stream --compare --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3
+
 # LightGBM 베이스라인 (비교용. 운용 경로는 아님)
 python -m vts.lgbm --cache                    # 통계 피처만 추출
 python -m vts.lgbm --feat-set B
