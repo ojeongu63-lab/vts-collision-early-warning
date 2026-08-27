@@ -67,6 +67,10 @@ ROW_SCHEMA = pa.schema([
     ("land", pa.int8()), ("scope", pa.int8()), ("fill", pa.float32()), ("range_rate_kt", pa.float32()), ("rel_speed_kt", pa.float32()),
 ])
 ROW_COLS = ROW_SCHEMA.names
+SHIP_SCHEMA = pa.schema([   # 틱별 선박 위치 (--ships): 실시간 시스템이 본 그대로 — 외삽 위치와 마지막 수신 후 경과초
+    ("ep", pa.int64()), ("code", pa.string()), ("lat", pa.float32()), ("lon", pa.float32()),
+    ("cog", pa.float32()), ("sog", pa.float32()), ("age", pa.int16()),
+])
 FLUSH_TICKS = 3000       # 판정 표를 이만큼의 틱마다 parquet 에 이어 씀 (세션 전체를 돌려도 메모리 일정)
 
 
@@ -189,10 +193,15 @@ def run(a) -> int:
         LABEL = {(r.ship_a, r.ship_b, int(r.ep)): (int(r.y), r.sid) for r in lab.itertuples(index=False)}
     pf = out_dir / f"stream_{a.session}_{a.tick}s{a.tag}.parquet"
     writer = pq.ParquetWriter(pf, ROW_SCHEMA, compression="zstd")
+    ships_w = pq.ParquetWriter(out_dir / f"ships_{a.session}_{a.tick}s{a.tag}.parquet", SHIP_SCHEMA, compression="zstd") if a.ships else None
+    ship_rows = []
     n_rows = n_judged = n_noscope = n_land = n_short = 0
 
     def flush(rows):
         nonlocal n_rows, n_judged, n_noscope, n_land, n_short
+        if ship_rows and ships_w is not None:
+            ships_w.write_table(pa.Table.from_pandas(pd.DataFrame(ship_rows, columns=SHIP_SCHEMA.names), schema=SHIP_SCHEMA, preserve_index=False))
+            ship_rows.clear()
         if not rows:
             return
         df = pd.DataFrame(rows, columns=ROW_COLS)
@@ -255,6 +264,9 @@ def run(a) -> int:
         ships_out = ([[codes_seen[c], round(float(la), 5), round(float(lo), 5), (None if np.isnan(cg) else round(float(cg), 1)),
                        (None if np.isnan(sg) else round(float(sg), 1)), int(ag > 0)]
                       for c, la, lo, cg, sg, ag in zip(cds, lat_dr, lon_dr, cog, sog, age)] if console else [])
+        if record and ships_w is not None:
+            ship_rows.extend(zip([t] * len(cds), cds.tolist(), lat_dr.astype(np.float32), lon_dr.astype(np.float32),
+                                 cog.astype(np.float32), sog.astype(np.float32), age.astype(np.int16)))
         # 페어링 대상: 이동 중 & COG 유효 (pairing.run_session 과 동일)
         m = (sog > SOG_MOVING) & ~np.isnan(cog) & ~np.isnan(sog)
         pairs_out = []
@@ -330,6 +342,8 @@ def run(a) -> int:
             print(f"  틱 {k}/{len(all_ticks)}  {pd.Timestamp(t, unit='s')}  선박 {len(act)}  쌍(8nm) {n_cand}  경과 {time.time()-t0:.0f}s", flush=True)
 
     flush(rows); writer.close()
+    if ships_w is not None:
+        ships_w.close()
     el = time.time() - t0
     print(f"완료: 틱 {len(ticks)} (리드 포함 {len(all_ticks)})  판정 틱 {n_pred_ticks}  추론 {n_scored:,}  거부 {rej}  {el:.0f}s (틱당 {1000*el/len(all_ticks):.0f}ms)", flush=True)
     nz = max(n_rows, 1)
@@ -432,6 +446,7 @@ def main() -> int:
     ap.add_argument("--land-every", type=int, default=5, help="육지 가로지름 재판정 간격(틱). 3초 틱이면 5 = 15초")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-console", action="store_true", help="틱별 콘솔 프레임을 만들지 않음 (세션 전체를 돌릴 때 — 하루 300MB)")
+    ap.add_argument("--ships", action="store_true", help="틱별 선박 위치(외삽 포함)를 ships_<세션>_<tick>s.parquet 에 저장 (평가 콘솔용)")
     ap.add_argument("--compare", action="store_true", help="이미 만든 판정 표를 배치 예측과 대조만")
     a = ap.parse_args()
     return compare(a) if a.compare else run(a)
