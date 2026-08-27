@@ -37,17 +37,23 @@ T\* = 최소 거리 시각, τ' = T\* 까지 남은 시간. 등급은 τ' 하나
 ## 운용 기준 (2026-08-27 확정)
 
 모델은 **피처셋 B(항적+제원) TCN `models/tcn_B_actual`**, 임계는 검증셋 무릎 규칙
-**[W 0.36, A 1.67, E 2.05]** (`models/tcn_B_actual/thresholds_op.json`, 운용 예측
-`preds/tcn_B_actual_op/`). 평가셋(session_4/7/11/15, 278h) 실측:
+**[W 0.33, A 1.79, E 2.65]** (`models/tcn_B_actual/thresholds_op.json`, 운용 예측
+`preds/tcn_B_actual_op/`). 학습셋은 **3분 이력부터 표본**(`min_fill 0.3`)입니다 — 사건 세션의
+48% 가 정지해 있던 배가 움직이며 시작해 완충지대가 없는데, 10분 이력을 요구하면 라벨 경보
+프레임의 40% 를 모델이 못 봅니다. 평가셋(session_4/7/11/15, 591k 표본, 279h) 실측:
 
 | | 누락 | A잡음 | Alarm 오경보/h | Warning 오경보/h | 사건 사전경보율 | 예고 중앙 / ≥10분 |
 |---|---|---|---|---|---|---|
-| 모델 | 18.6% | 94.6% | 0.37 | 5.0 | 99.1% | 8.4분 / 42% |
-| CV(등속 투영) | 28.0% | 81.3% | 1.32 | — | 99.0% | 8.2분 / 42% |
+| 모델 | 14.8% | 97.6% | 1.02 | 8.6 | 99.9% | 8.0분 / 41% |
+| CV(등속 투영) | 29.0% | 81.6% | 1.79 | — | 99.4% | 6.7분 / 37% |
+
+라벨 자체의 예고 상한은 중앙 11.5분·≥10분 53% (사건 세션이 T\* 15분 안에 시작하는 경우가
+42% 라서). 10분 이력을 요구하던 이전 학습셋의 모델은 같은 평가셋에서 누락 17.6%, 같은
+Warning 오경보에서 3~4%p 높았습니다(`reports/actual/evaluate_B_actual_base_on_f30_op_knee.txt`).
 
 등급별 손실 가중(`--class-weight`)은 같은 곡선의 다른 운용점을 낼 뿐 순위를 바꾸지 않아 쓰지
 않습니다. 운용점을 옮기려면 모델이 아니라 임계(Warning 오경보 허용치)를 정하십시오. 전문은
-`reports/actual/evaluate_B_actual_op_knee.txt`.
+`reports/actual/evaluate_B_actual_f30_op_knee.txt`.
 
 ---
 
@@ -94,9 +100,9 @@ python -m vts.ship_specs
 # 기본 출력 data/labels_actual (spec.json 에 정의 기록)
 python -m vts.label session_2 session_6 session_9 session_12 session_4 session_7 session_11 session_15   # 8세션 ~2분
 
-# 학습셋 — 기본이 data/labels_actual -> data/dataset_actual, 완충지대(6~8해리) 사용.
+# 학습셋 — 기본이 data/labels_actual -> data/dataset_actual, 완충지대(6~8해리) 사용, 3분 이력부터 표본(--min-fill 0.3).
 # 마스크 프레임 제외, 평시는 미래 15분 확보, 제원 미상 쌍 제외
-python -m vts.dataset                                                     # 8세션 ~10분
+python -m vts.dataset                                                     # 8세션 ~11분
 
 # 학습셋 변환 검증 — 시간축·값·라벨 대조, 저장 열만으로 라벨 독립 재계산, 누설 검사
 python -m vts.verify

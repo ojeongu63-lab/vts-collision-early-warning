@@ -52,7 +52,8 @@ ROOT = Path(__file__).resolve().parents[2]
 GRID_SEC = 10
 K_MIN = 10          # 입력 길이(분)
 STRIDE_SEC = 60     # 기준시각 간격. 10초로 뽑으면 인접 샘플이 59/60 중복
-MIN_FILL = 0.8      # 윈도우 내 실제 프레임 비율 하한
+MIN_FILL = 0.3      # 윈도우 내 실제 프레임 비율 하한 = 3분 이력이면 표본. (0.8 이면 완충지대 없는 세션의
+                    # 첫 표본이 10분 뒤라 라벨 경보 프레임의 40% 를 못 봄. 0.3 으로 같은 오경보에서 누락 3~4%p 감소, 2026-08-27)
 
 LABEL_COLS = ("y_tau", "tau_min", "cv_ytau", "cv_tau", "mask_reason",
               "hist_sec", "future_sec")
@@ -186,13 +187,15 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
     ep = d["ep"].to_numpy()
     idx = (ep - ep[0]) // GRID_SEC          # 10초 격자 인덱스 (버퍼가 있으면 원점이 앞당겨짐)
     full = int(idx[-1]) + 1
-    if full < T:
-        return None
 
-    # 결측 격자를 0으로 둔 완전 배열 (present=0 이 마스크 역할)
+    # 결측 격자를 0으로 둔 완전 배열 (present=0 이 마스크 역할). 앞에 T-1 칸을 비워 두어
+    # 세션 첫 프레임부터 표본 후보가 되게 합니다 — 이력이 얼마나 차야 표본인지는 min_fill
+    # 하나로만 정합니다. (사건 세션의 48% 는 정지해 있던 배가 움직이며 시작해 완충지대가
+    # 없고, 10분 이력을 요구하면 그 세션의 경보 프레임 58% 가 표본이 못 됩니다.)
+    pad = T - 1
     raw = build_seq(d, own_is_a)
-    buf = np.zeros((full, len(SEQ_FEATS)), dtype=np.float32)
-    buf[idx] = raw
+    buf = np.zeros((full + pad, len(SEQ_FEATS)), dtype=np.float32)
+    buf[idx + pad] = raw
 
     # 기준시각 후보: 버퍼 프레임 제외, 마스크 제외, 평시는 미래 warn_max 확보.
     # 과거 방향은 버퍼가 메울 수 있으므로 hist_sec 조건은 없고, k분이 실제로
@@ -212,11 +215,10 @@ def process_sid(d: pd.DataFrame, own_is_a: bool, a) -> tuple | None:
     own_ok = ok & (hist_sec >= a.k * 60)
     phase = idx[np.flatnonzero(own_ok)[0]] if own_ok.any() else idx[sel[0]]
     sel = sel[(idx[sel] - phase) % step == 0]
-    sel = sel[idx[sel] >= T - 1]
     if len(sel) == 0:
         return None
 
-    pos = idx[sel]
+    pos = idx[sel] + pad
     win = np.stack([buf[p - T + 1: p + 1] for p in pos])       # (n, T, F)
     fill = win[:, :, SEQ_FEATS.index("present")].mean(axis=1)
     keep = fill >= a.min_fill
