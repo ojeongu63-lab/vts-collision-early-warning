@@ -110,11 +110,11 @@ python -m vts.verify session_2 --samples 300
 
 # 모델 학습 — 피처셋 B(항적+제원). --select miss 는 best.pt 를 검증 MAE(평시에 지배됨)
 # 대신 경보율을 맞췄을 때의 누락률로 고릅니다
-python -m vts.tcn --label ytau --feat-set B --epochs 20 --select miss \
+python -m vts.tcn --feat-set B --epochs 20 --select miss \
     --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 
 # 재추론만 (원출력 저장 / 학습 없이)
-python -m vts.tcn --label ytau --feat-set B --eval-only --select miss \
+python -m vts.tcn --feat-set B --eval-only --select miss \
     --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 
 # 임계 재조정 — 검증셋에서 고르고 평가셋에서 확인. 운용 기준은 --knee (무릎 규칙):
@@ -123,15 +123,21 @@ python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --knee \
     --save-preds preds/tcn_B_actual_op
 
 # 평가 — 모델 종류 무관. [9b] 사건 예고 시간(사건마다 첫 경보가 T* 보다 얼마나 앞섰나)을 함께 냅니다
-python -m vts.evaluate --pred preds/tcn_B_actual_op --label ytau \
+python -m vts.evaluate --pred preds/tcn_B_actual_op \
     --sessions session_4 session_7 session_11 session_15
 
 # 스트리밍 판정 — 원본 트랙 스트림을 3초 틱으로 흘려 넣어 온라인 판정(외삽·8nm 페어링·10초 슬롯 이력·
-# 관제대상 포함 쌍만·이력 min_fill 부터). 판정 표 + 콘솔 프레임 → reports/stream/. --compare 로 배치 예측과 대조
-python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창 + 콘솔 프레임
-python -m vts.stream --session session_4 --tick 3 --no-console --tag _full              # 세션 전체 (판정 표만, 4.7일 13분)
+# 관제대상 포함 쌍만·이력 min_fill 부터·정지 유예 180초). 판정 표(+ --ships 선박 표) → reports/stream/. 라벨이 있으면 y·sid 주석
+python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창
+python -m vts.stream --session session_4 --tick 3 --ships --tag _full                   # 세션 전체 + 선박 표 (평가 콘솔 입력, 4.7일 ~15분)
 python -m vts.stream --compare --session session_4 --tick 3 --tag _full                 # 배치 예측과 대조
 # 평가 4세션 전체 실측: 매칭 98.6~99.7%, |Δr| 중앙 0.001, 등급 일치 99.0~99.4% (reports/stream/compare_*_full.txt)
+# --mov-hold 0 이면 배치와 같은 페어링 규칙(매 틱 sog>1kt). 원본 시각 szMsgSendDT 는 KST(시간대 없음) — docs/1-data.md
+
+# 평가 콘솔 — 4세션 스트리밍 판정을 실시간 관제 화면처럼 재생(20분 조각), 라벨(사후 정답) 겹침·사례 항법·성적,
+# 실시간 모드(현재 시각까지 받은 것만 표시 + 시나리오 탭: 관제범위 안 경보 쌍의 판정 구간을 눌러 판정 변화를 봄)
+python reports/stream_console/server.py            # http://127.0.0.1:8766  (캐시 reports/stream_console/cache, 시나리오 scenarios/)
+python reports/label_review/server.py              # http://127.0.0.1:8765  라벨 검토 화면
 
 # LightGBM 베이스라인 (비교용. 운용 경로는 아님)
 python -m vts.lgbm --cache                    # 통계 피처만 추출

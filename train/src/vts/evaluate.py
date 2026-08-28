@@ -42,7 +42,7 @@ A 보다 누락이 3.8%p 낮은데(16.6 vs 20.4) macroF1(E제외)은 0.5391 vs
     9. 세션별 (도메인 시프트)
 
 사용법
-    python -m vts.evaluate --pred preds/tcn_B_actual_op --label ytau \
+    python -m vts.evaluate --pred preds/tcn_B_actual_op \
         --sessions session_4 session_7 session_11 session_15
     python -m vts.evaluate --pred preds/lgbm --sessions session_4 session_7
 """
@@ -305,37 +305,6 @@ def warn_lead(meta: pd.DataFrame, p: np.ndarray, gap_sec: int = 180) -> dict:
             "선행p90(분)": float(np.percentile(lead, 90)) if lead else 0.0}
 
 
-def lead_time(meta: pd.DataFrame, y_near: np.ndarray, p_far: np.ndarray,
-              lvl: int) -> dict:
-    """조기경보시간.
-
-    가장 짧은 지평의 실제 라벨을 '위험 도달 시점'의 대용으로 두고,
-    긴 지평 예측이 그보다 얼마나 앞서 울렸는지 잽니다.
-    """
-    d = _keyed(meta).assign(near=y_near >= lvl, far=p_far >= lvl)
-    out = []
-    for _, g in d.groupby(KEY, sort=False):
-        if not g.near.any():
-            continue
-        t_true = g.loc[g.near, "ep"].min()
-        pf = g[(g.far) & (g.ep <= t_true)]
-        if len(pf) == 0:
-            out.append(0.0)          # 사전 경보 실패
-        else:
-            out.append((t_true - pf.ep.min()) / 60.0)
-    if not out:
-        return {}
-    a = np.array(out)
-    hit = a[a > 0]
-    return {
-        "에피소드": len(a),
-        "사전탐지율": round(float(len(hit) / len(a)), 3),
-        "탐지시 중앙(분)": round(float(np.median(hit)), 2) if len(hit) else 0.0,
-        "탐지시 평균(분)": round(float(hit.mean()), 2) if len(hit) else 0.0,
-        "탐지시 p90(분)": round(float(np.quantile(hit, 0.9)), 2) if len(hit) else 0.0,
-    }
-
-
 def event_lead(meta: pd.DataFrame, y: np.ndarray, p: np.ndarray, tau: np.ndarray,
                horizon_min: float = 15.0, lvl: int = 1) -> dict:
     """사건 예고 시간 — τ 라벨이 가리키는 사건(T* = ep + τ)마다 모델이 얼마나 일찍 경보를 냈나.
@@ -370,7 +339,7 @@ def event_lead(meta: pd.DataFrame, y: np.ndarray, p: np.ndarray, tau: np.ndarray
 
 # ---- 실행 ------------------------------------------------------------------
 
-def load(ds: Path, names: list[str], pred: Path, hi: int, label: str = "y"):
+def load(ds: Path, names: list[str], pred: Path):
     Y, P, C, S, X, M, T = [], [], [], [], [], [], []
     for n in names:
         d = ds / n
@@ -381,16 +350,11 @@ def load(ds: Path, names: list[str], pred: Path, hi: int, label: str = "y"):
         p = np.load(f)
         if p.ndim == 3:                       # 확률이면 argmax
             p = p.argmax(-1)
-        if label == "ytau":
-            # YTAU/TAU 는 (N,2) = [실측, 등속직진 CV]. 지평 개념이 없습니다
-            yc = np.load(d / "YTAU.npy")
-            Y.append(yc[:, 0]); C.append(yc[:, 1])
-            T.append(np.load(d / "TAU.npy"))
-        else:
-            Y.append(np.load(d / "Y.npy")[:, hi])
-            C.append(np.load(d / "CV.npy")[:, hi])
-            T.append(np.full((len(Y[-1]), 2), -1.0, dtype=np.float32))
-        P.append(p[:, hi] if p.ndim > 1 and p.shape[1] > 1 else p.ravel())
+        # YTAU/TAU 는 (N,2) = [실측, 등속직진 CV]
+        yc = np.load(d / "YTAU.npy")
+        Y.append(yc[:, 0]); C.append(yc[:, 1])
+        T.append(np.load(d / "TAU.npy"))
+        P.append(p[:, 0] if p.ndim > 1 and p.shape[1] > 1 else p.ravel())
         S.append(np.load(d / "S.npy")); X.append(np.load(d / "X.npy", mmap_mode="r"))
         m = pd.read_parquet(d / "meta.parquet"); m["session"] = n
         M.append(m)
@@ -408,26 +372,13 @@ def main() -> int:
                     help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--pred", required=True, help="<pred>/<session>.npy")
     ap.add_argument("--sessions", nargs="+", required=True)
-    ap.add_argument("--horizon", type=int, default=10, help="--label y 에서만")
-    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
-                    help="ytau 등급(τ' 기준). y 는 옛 구간최대 학습셋에서만")
     ap.add_argument("--alert-level", type=int, default=2,
                     help="경보로 간주할 등급 하한 (2=Alarm)")
     a = ap.parse_args()
 
     ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
     spec = json.loads((ds / "spec.json").read_text())
-    if a.label == "y":
-        if "horizons" not in spec:
-            print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
-                  f"--label ytau 로 실행하세요", file=sys.stderr)
-            return 1
-        if a.horizon not in spec["horizons"]:
-            print(f"[error] H={a.horizon} 없음. {spec['horizons']}", file=sys.stderr)
-            return 1
-    hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
-
-    r = load(ds, a.sessions, Path(a.pred), hi, a.label)
+    r = load(ds, a.sessions, Path(a.pred))
     if r is None:
         print("[error] 데이터 없음", file=sys.stderr)
         return 1
@@ -435,7 +386,7 @@ def main() -> int:
     st = strata(X, S, spec)
     W = 74
 
-    tag = f"H={a.horizon}분" if a.label == "y" else "tau (도달시간)"
+    tag = "tau (도달시간)"
     print(f"\n{'=' * W}\n  {tag}   샘플 {len(y):,}   "
           f"세션 {', '.join(a.sessions)}\n{'=' * W}")
 
@@ -492,28 +443,22 @@ def main() -> int:
               f"(실제 {ar['true_events']:,} / 예측 {ar['pred_events']:,})")
 
     print("\n[9] 조기경보시간")
-    if a.label == "ytau":
-        # tau 자체가 도달시간이라 대용값이 필요 없습니다
-        te = tau_error(T[:, 0], T[:, 1])
-        if te:
-            print(f"  CV  tau 오차  n {te['n']:,}  MAE {te['MAE']:.2f}분  "
-                  f"중앙 {te['중앙']:.2f}분  p90 {te['p90']:.2f}분")
-        print("  (모델 tau 오차는 τ 직접 회귀 학습이 있어야 채워집니다. "
-              "<pred>/<session>_raw.npy 가\n"
-              "   저장돼 있지만 지금 값은 등급을 실수로 회귀한 것이라 "
-              "분으로 해석할 수 없습니다)")
-        print("\n[9b] 사건 예고 시간  <- 사건(τ 가 가리키는 T*)마다 첫 경보(W 이상)가 T* 보다 얼마나 앞섰나")
-        for lab, pr in (("모델", p), ("CV", cv)):
-            el = event_lead(M, y, pr, T[:, 0], lvl=1)
-            if el:
-                print(f"  {lab:<5} 사건 {el['사건']:>6,}  사전경보율 {el['사전경보율']:.3f}  "
-                      f"예고 중앙 {el['예고 중앙(분)']:.1f}분  ≥5분 {100 * el['≥5분']:.0f}%  ≥10분 {100 * el['≥10분']:.0f}%"
-                      f"   (라벨 자체: 중앙 {el['라벨 예고 중앙(분)']:.1f}분, ≥10분 {100 * el['라벨 ≥10분']:.0f}%)")
-    else:
-        y_near = np.concatenate([np.load(ds / n / "Y.npy")[:, 0] for n in a.sessions])
-        lt = lead_time(M, y_near, p, a.alert_level)
-        if lt:
-            print("  " + "  ".join(f"{k} {v}" for k, v in lt.items()))
+    # tau 자체가 도달시간이라 대용값이 필요 없습니다
+    te = tau_error(T[:, 0], T[:, 1])
+    if te:
+        print(f"  CV  tau 오차  n {te['n']:,}  MAE {te['MAE']:.2f}분  "
+              f"중앙 {te['중앙']:.2f}분  p90 {te['p90']:.2f}분")
+    print("  (모델 tau 오차는 τ 직접 회귀 학습이 있어야 채워집니다. "
+          "<pred>/<session>_raw.npy 가\n"
+          "   저장돼 있지만 지금 값은 등급을 실수로 회귀한 것이라 "
+          "분으로 해석할 수 없습니다)")
+    print("\n[9b] 사건 예고 시간  <- 사건(τ 가 가리키는 T*)마다 첫 경보(W 이상)가 T* 보다 얼마나 앞섰나")
+    for lab, pr in (("모델", p), ("CV", cv)):
+        el = event_lead(M, y, pr, T[:, 0], lvl=1)
+        if el:
+            print(f"  {lab:<5} 사건 {el['사건']:>6,}  사전경보율 {el['사전경보율']:.3f}  "
+                  f"예고 중앙 {el['예고 중앙(분)']:.1f}분  ≥5분 {100 * el['≥5분']:.0f}%  ≥10분 {100 * el['≥10분']:.0f}%"
+                  f"   (라벨 자체: 중앙 {el['라벨 예고 중앙(분)']:.1f}분, ≥10분 {100 * el['라벨 ≥10분']:.0f}%)")
 
     print("\n[10] Warning 선행률  <- G1110 상 Warning 의 존재 이유")
     for lab, pr in (("모델", p), ("CV", cv)):

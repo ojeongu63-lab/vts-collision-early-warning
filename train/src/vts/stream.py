@@ -9,7 +9,8 @@ min_fill, 관제대상 범위, 제원 필수, 무릎 임계)를 그대로 따르
                       이동 중이었던 배 — 정지 유예) 사이 8nm 쌍 탐색(pair_slice) →
                       쌍별 10초 슬롯 이력(링버퍼, 격자 시각에 가장 가까운 틱) → 6nm 안 · 제원 있는 ·
                       관제대상 포함 · 이력이 min_fill 이상인 쌍을 모델로 추론 → 운용 임계로 등급
-    ③ 출력            판정 표(parquet) + 틱별 프레임(콘솔용) + --compare 로 배치 예측과 대조
+    ③ 출력            판정 표(parquet, 6nm 안 모든 쌍·틱) + --ships 선박 표 + --compare 로 배치 예측과 대조.
+                      data/labels_actual/<세션> 이 있으면 라벨 등급(y)·조우세션(sid)을 행에 주석(평가용, 판정엔 안 씀)
 
 라벨의 마스크(중복·동행·육지·접현)는 판정에서 억제하지 않습니다 — 공식 해안선 교차(land)와
 관제대상 여부(scope)를 플래그로 실어 보내고, 억제는 콘솔의 표시 규칙에 둡니다(2026-08-27 결정).
@@ -21,17 +22,15 @@ min_fill, 관제대상 범위, 제원 필수, 무릎 임계)를 그대로 따르
 이 차이가 얼마나 되는지가 --compare 의 결과입니다.
 
 사용:
-    python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창 + 콘솔 프레임
-    python -m vts.stream --session session_4 --tick 3 --no-console --tag _full              # 세션 전체 (판정 표만)
+    python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창
+    python -m vts.stream --session session_4 --tick 3 --ships --tag _full                   # 세션 전체 + 선박 표 (평가 콘솔 입력)
     python -m vts.stream --compare --session session_4 --tick 3 --tag _full                 # 배치 예측과 대조
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import contextlib
-import gzip
 import json
 import sys
 import time
@@ -164,8 +163,8 @@ def run(a) -> int:
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = Model(ck_dir, spec, dev, not a.no_amp)
     specs = load_specs(ROOT / "data/static/ship_specs.parquet")
-    sp = pd.read_parquet(ROOT / "data/static/ship_specs.parquet", columns=["ship_code", "loa", "beam", "ship_type"])
-    LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); BEAM = dict(zip(sp.ship_code, sp.beam.astype(float))); STYPE = dict(zip(sp.ship_code, sp.ship_type))
+    sp = pd.read_parquet(ROOT / "data/static/ship_specs.parquet", columns=["ship_code", "loa", "beam"])
+    LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); BEAM = dict(zip(sp.ship_code, sp.beam.astype(float)))
     print(f"모델 {model.name} (피처셋 {model.args['feat_set']}, 시퀀스 {len(model.qcols)} · 정적 {len(model.scols)})  임계 {model.th.tolist()}  "
           f"이력 하한 {min_fill:.0%}  정지 유예 {a.mov_hold:.0f}초  해안선 선분 {coast.n:,}  device {dev}", flush=True)
     t0 = time.time()
@@ -178,7 +177,6 @@ def run(a) -> int:
         ep0 = int(lo) // GRID_SEC * GRID_SEC; ep1 = int(hi) + 1
         a.start = str(pd.Timestamp(ep0, unit="s")); a.hours = round((ep1 - ep0) / 3600, 2)
     lead = ep0 - a.lead_min * 60
-    console = not a.no_console
     raw = con.execute(f"""
         SELECT SHIP_CODE code, epoch(szMsgSendDT)::BIGINT ep, dLat::DOUBLE lat, dLon::DOUBLE lon,
                dSOG::DOUBLE sog, dCOG::INTEGER cog
@@ -188,13 +186,16 @@ def run(a) -> int:
           AND dLat BETWEEN 31 AND 40 AND dLon BETWEEN 120 AND 136
         ORDER BY ep, code""").df()
     print(f"원본 {len(raw):,}행 ({a.session}, {a.start} −{a.lead_min}분 ~ +{a.hours}h)", flush=True)
-    LABEL = {}
-    if console:   # 라벨은 콘솔 표시용(사후 정답 띠)에만 — 대조(--compare)는 배치 표본의 라벨을 씁니다
+    LABEL = {}   # 라벨은 행 주석(y·sid)에만 — 판정엔 쓰지 않고, 대조(--compare)는 배치 표본의 라벨을 씁니다
+    lab_dir = ROOT / "data/labels_actual" / a.session
+    if lab_dir.exists():
         lab = con.execute(f"""
             SELECT ship_a, ship_b, epoch(t)::BIGINT ep, y_tau::INT y, sid
-            FROM read_parquet('{ROOT}/data/labels_actual/{a.session}/*.parquet')
+            FROM read_parquet('{lab_dir}/*.parquet')
             WHERE epoch(t) >= {ep0 - 10} AND epoch(t) < {ep1 + 10}""").df()
         LABEL = {(r.ship_a, r.ship_b, int(r.ep)): (int(r.y), r.sid) for r in lab.itertuples(index=False)}
+    else:
+        print(f"라벨 없음({lab_dir}) — y = -9, sid = None 으로 기록", flush=True)
     pf = out_dir / f"stream_{a.session}_{a.tick}s{a.tag}.parquet"
     writer = pq.ParquetWriter(pf, ROW_SCHEMA, compression="zstd")
     ships_w = pq.ParquetWriter(out_dir / f"ships_{a.session}_{a.tick}s{a.tag}.parquet", SHIP_SCHEMA, compression="zstd") if a.ships else None
@@ -247,10 +248,8 @@ def run(a) -> int:
 
     # ② 판정
     pairs = {}                 # (a,b) -> Pair
-    pair_keys = []             # idx -> "a|b"
-    codes_seen = {}            # code -> idx (콘솔용)
     scope_cache = {}           # (a,b) -> bool
-    frames, rows = [], []
+    rows = []
     ticks = list(range(ep0, ep1, a.tick))
     # 리드 구간에도 틱을 돌려 쌍 이력을 미리 쌓습니다(기록은 창 안에서만). 위상은 창 시작에 맞춤.
     all_ticks = list(range(ep0 - ((ep0 - lead) // a.tick) * a.tick, ep1, a.tick))
@@ -260,7 +259,6 @@ def run(a) -> int:
         ingest(t)
         act = [(c, s) for c, s in ship.items() if t - s["ep"] <= COAST_MAX]     # 활성 선박: 최근 수신, 외삽
         if not act:
-            if record and console: frames.append({"t": t, "ships": [], "pairs": []})
             continue
         cds = np.array([c for c, _ in act]); order = np.argsort(cds); cds = cds[order]; act = [act[i] for i in order]
         age = np.array([t - s["ep"] for _, s in act], float)
@@ -270,11 +268,6 @@ def run(a) -> int:
         vy = np.where(np.isnan(sog) | np.isnan(cog), 0.0, sog * KT * np.cos(np.radians(cog)))
         x = (lon - CENTER_LON) * MX + vx * age; y = (lat - CENTER_LAT) * MY + vy * age      # 등속 외삽 (normalize 와 같은 투영)
         lat_dr = CENTER_LAT + y / MY; lon_dr = CENTER_LON + x / MX
-        for c in cds:
-            if c not in codes_seen: codes_seen[c] = len(codes_seen)
-        ships_out = ([[codes_seen[c], round(float(la), 5), round(float(lo), 5), (None if np.isnan(cg) else round(float(cg), 1)),
-                       (None if np.isnan(sg) else round(float(sg), 1)), int(ag > 0)]
-                      for c, la, lo, cg, sg, ag in zip(cds, lat_dr, lon_dr, cog, sog, age)] if console else [])
         if record and ships_w is not None:
             ship_rows.extend(zip([t] * len(cds), cds.tolist(), lat_dr.astype(np.float32), lon_dr.astype(np.float32),
                                  cog.astype(np.float32), sog.astype(np.float32), age.astype(np.int16)))
@@ -283,7 +276,6 @@ def run(a) -> int:
         # 실시간 판정은 정지 유예를 둠(들어올 땐 즉시, 나갈 땐 hold초 뒤). --mov-hold 0 이면 배치와 같은 규칙.
         mov = np.array([s["mov"] for _, s in act], float)
         m = ((sog > SOG_MOVING) | (t - mov <= hold)) & ~np.isnan(cog) & ~np.isnan(sog)
-        pairs_out = []
         if m.sum() >= 2:
             idx_m = np.flatnonzero(m)
             r = pair_slice(x[idx_m], y[idx_m], vx[idx_m], vy[idx_m], cog[idx_m], R_PAIR_M)
@@ -302,7 +294,7 @@ def run(a) -> int:
                     key = (cds[i[q]], cds[j[q]])
                     p = pairs.get(key)
                     if p is None:
-                        p = pairs[key] = Pair(len(pair_keys), ring_n); pair_keys.append(f"{key[0]}|{key[1]}")
+                        p = pairs[key] = Pair(len(pairs), ring_n)
                         scope_cache[key] = is_target(key[0], specs) or is_target(key[1], specs)
                     if p.slot[ri] != slot or dist < p.dist[ri]:
                         p.ring[ri] = rowv[q]; p.slot[ri] = slot; p.dist[ri] = dist
@@ -341,15 +333,9 @@ def run(a) -> int:
                     yv, sid = LABEL.get((key[0], key[1], g), (-9, None))
                     p0 = pred.get((q, 0), (np.nan, -1)); p1 = pred.get((q, 1), (np.nan, -1))
                     sc_ = int(scope_cache[key])
-                    if console:
-                        pairs_out.append([codes_seen[key[0]], codes_seen[key[1]], max(yv, 0), p0[1], p1[1],
-                                          round(float(r["dcpa_nm"][q]), 2), round(float(r["tcpa_min"][q]), 1), round(float(r["rng_nm"][q]), 2),
-                                          ECM[int(r["ecm_ab"][q])], ECM[int(r["ecm_ba"][q])], p.idx, int(p.land), sc_])
                     rows.append((t, key[0], key[1], sid, yv, p0[0], p1[0], p0[1], p1[1],
                                  float(r["dcpa_nm"][q]), float(r["tcpa_raw"][q]), float(r["rng_nm"][q]), int(p.land), sc_,
                                  fills.get(q, np.nan), float(r["range_rate"][q]) / KT, float(r["rel_speed"][q]) / KT))   # 출력 표는 해사 단위(kt)
-        if record and console:
-            frames.append({"t": t, "ships": ships_out, "pairs": pairs_out})
         if k % FLUSH_TICKS == 0:
             flush(rows)
         if k % 1200 == 0:
@@ -364,30 +350,6 @@ def run(a) -> int:
     print(f"6nm 안 쌍·틱 {n_rows:,}  판정 {n_judged:,} ({100*n_judged/nz:.1f}%)  범위 밖(관제대상 없음) {100*n_noscope/nz:.1f}%  "
           f"육지 교차 {100*n_land/nz:.1f}%  이력 부족 {100*n_short/nz:.1f}%")
     print(f"판정 표 저장 {pf}")
-    if not console:
-        return 0
-
-    # ③ 콘솔 데이터 (틱별 프레임)
-    zones = json.load(open(ROOT / "data/static/busan_vts_zones.json"))["zones"]
-    pts = np.array([p for z in zones.values() for p in z["points"]])
-    codes = [None] * len(codes_seen)
-    for c, i in codes_seen.items(): codes[i] = c
-    blob = {
-        "session": a.session, "t0": ticks[0], "t1": ticks[-1], "tick_sec": a.tick, "n_ticks": len(ticks),
-        "mode": f"스트리밍 · {a.tick}초 틱 · 외삽·이력 온라인 · 이력 {min_fill:.0%} 부터 판정 · 정지 유예 {a.mov_hold:.0f}초",
-        "land_rule": f"공식 해안선(다리 제외) 선분 교차, 끝점 {coast.tol:.0f}m 무시, {a.land_every * a.tick}초마다 재판정",
-        "pair_row": ["a", "b", "y", "g0", "g1", "dcpa", "tcpa", "rng", "ecm_ab", "ecm_ba", "pair", "land", "scope"],
-        "bbox": [pts[:, 0].min() - 0.03, pts[:, 1].min() - 0.03, pts[:, 0].max() + 0.03, pts[:, 1].max() + 0.03],
-        "zones": [{"key": k_, "label": v["label"], "points": v["points"]} for k_, v in zones.items()],
-        "ships": [{"code": c, "loa": (None if np.isnan(LOA.get(c, np.nan)) else round(LOA[c], 1)), "type": STYPE.get(c),
-                   "target": bool(is_target(c, specs))} for c in codes],
-        "sids": pair_keys, "model": model.name, "th": model.th.tolist(), "frames": frames,
-    }
-    rawj = json.dumps(blob, ensure_ascii=False, separators=(",", ":"),
-                      default=lambda o: None if (isinstance(o, float) and np.isnan(o)) else (int(o) if isinstance(o, np.integer) else float(o) if isinstance(o, np.floating) else str(o))).encode()
-    (out_dir / f"console_blob_{a.session}{a.tag}.b64").write_text(base64.b64encode(gzip.compress(rawj, 9)).decode())
-    (out_dir / f"console_summary_{a.session}{a.tag}.json").write_text(json.dumps({k_: v for k_, v in blob.items() if k_ not in ("frames", "ships", "sids")}, ensure_ascii=False))
-    print(f"콘솔 blob {len(rawj)/1e6:.1f}MB (JSON) 저장 {out_dir}")
     return 0
 
 
@@ -460,7 +422,6 @@ def main() -> int:
     ap.add_argument("--land-every", type=int, default=5, help="육지 가로지름 재판정 간격(틱). 3초 틱이면 5 = 15초")
     ap.add_argument("--mov-hold", type=float, default=MOV_HOLD, help="정지 유예(초): 마지막으로 sog>1kt 였던 수신 후 이만큼은 계속 페어링 대상. 0 = 배치와 같은 규칙(매 틱 sog>1kt)")
     ap.add_argument("--no-amp", action="store_true")
-    ap.add_argument("--no-console", action="store_true", help="틱별 콘솔 프레임을 만들지 않음 (세션 전체를 돌릴 때 — 하루 300MB)")
     ap.add_argument("--ships", action="store_true", help="틱별 선박 위치(외삽 포함)를 ships_<세션>_<tick>s.parquet 에 저장 (평가 콘솔용)")
     ap.add_argument("--compare", action="store_true", help="이미 만든 판정 표를 배치 예측과 대조만")
     a = ap.parse_args()

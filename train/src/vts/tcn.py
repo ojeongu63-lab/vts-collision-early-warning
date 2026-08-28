@@ -16,9 +16,9 @@ pos_weight 로 희소 클래스를 직접 다루고 확률을 그대로 쓸 수 
 시간으로 자르면 학습에서 본 쌍이 검증에 나타나 성능이 부풀려집니다.
 
 사용법
-    python -m vts.tcn --label ytau --feat-set B --epochs 20 --select miss \
+    python -m vts.tcn --feat-set B --epochs 20 --select miss \
         --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
-    python -m vts.tcn --label ytau --feat-set B --eval-only --select miss \
+    python -m vts.tcn --feat-set B --eval-only --select miss \
         --ckpt-dir models/tcn_B_actual --out preds/tcn_B_actual
 """
 
@@ -85,8 +85,7 @@ class Enc(Dataset):
     def __init__(self, ds: Path, names: list[str], mask_fn=None,
                  static_cols: list[int] | None = None,
                  seq_cols: list[int] | None = None,
-                 appr_idx: int | None = None, label: str = "y",
-                 target: str = "grade"):
+                 appr_idx: int | None = None, target: str = "grade"):
         """appr_idx 가 주어지면 마지막 스텝 tcpa > 0 인 접근중 샘플만 남깁니다.
 
         나머지 55% 는 최근접점을 이미 지났거나 CPA 계산이 불가한 구간으로,
@@ -94,8 +93,7 @@ class Enc(Dataset):
         빼면 경보 클래스 비율이 2배가 되고, CV 가 맞히던 구간을 모델이
         망치는 손실도 사라집니다(96.6% -> 98.3%).
 
-        label='ytau' 면 등급 라벨(N,) 을 (N,1) 로 실어 헤드가 하나가 됩니다.
-        CV 는 YTAU[:,1](등속 투영 베이스라인 cv_ytau) 입니다.
+        등급 라벨(N,) 을 (N,1) 로 실어 헤드가 하나입니다. CV 는 YTAU[:,1](등속 투영 베이스라인 cv_ytau) 입니다.
         """
         self.X, self.S, self.Y, self.C, self.idx = [], [], [], [], []
         self.seq_cols = seq_cols
@@ -105,7 +103,7 @@ class Enc(Dataset):
                 continue
             X = np.load(d / "X.npy", mmap_mode="r")
             S = np.load(d / "S.npy")
-            if label == "ytau" and target == "tau":
+            if target == "tau":
                 # 등급 대신 도달시간 자체를 맞힙니다. 부호를 뒤집어 담는 이유는
                 # "클수록 급함"이라는 기존 규약을 지키기 위해서입니다 — cut/tune/
                 # threshold.py 가 전부 오름차순 임계를 전제합니다.
@@ -114,12 +112,9 @@ class Enc(Dataset):
                 TC = np.load(d / "TAU.npy").astype(np.float32)  # (N,2) [실측, CV]
                 TC = np.where(TC < 0, TAU_MAX, np.minimum(TC, TAU_MAX))
                 Y, C = TAU_MAX - TC[:, :1], TAU_MAX - TC[:, 1:]
-            elif label == "ytau":
+            else:
                 YC = np.load(d / "YTAU.npy")     # (N,2) = [실측, CV]
                 Y, C = YC[:, :1], YC[:, 1:]
-            else:
-                Y = np.load(d / "Y.npy")
-                C = np.load(d / "CV.npy")
             M = pd.read_parquet(d / "meta.parquet")
             keep = (np.ones(len(X), bool) if mask_fn is None
                     else mask_fn(M))
@@ -353,11 +348,8 @@ def main() -> int:
                     help="torch.compile. 첫 에폭에 컴파일 시간이 붙습니다")
     ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
                     help="A 항적만 / B +제원")
-    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
-                    help="ytau 등급(τ' 기준, N). y 는 옛 구간최대(N,H) 학습셋에서만")
     ap.add_argument("--target", choices=["grade", "tau"], default="grade",
-                    help="grade 등급을 실수로 회귀 / tau 도달시간(분)을 직접 회귀. "
-                         "tau 는 --label ytau 에서만")
+                    help="grade 등급을 실수로 회귀 / tau 도달시간(분)을 직접 회귀")
     ap.add_argument("--approaching-only", action="store_true",
                     help="tcpa>0 인 접근중 구간만 학습 (나머지는 추론 시 평시)")
     ap.add_argument("--ordinal", action="store_true",
@@ -381,31 +373,23 @@ def main() -> int:
     ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
     spec = json.loads((ds / "spec.json").read_text())
     feats_all = spec["seq_feats"]
-    if a.label == "y" and "horizons" not in spec:
-        print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
-              f"--label ytau 로 실행하세요", file=sys.stderr)
-        return 1
     qcols, scols = select_cols(spec, FEAT_SETS[a.feat_set])
     feats = [feats_all[i] for i in qcols]
-    # ytau 는 등급 하나라 헤드도 하나입니다.
-    hs = spec["horizons"] if a.label == "y" else ["tau"]
+    hs = ["tau"]   # 등급 라벨 하나 → 헤드 하나
     tau_reg = a.target == "tau"
-    if tau_reg and a.label != "ytau":
-        print("[error] --target tau 는 --label ytau 에서만", file=sys.stderr)
-        return 1
     # miss 는 등급 라벨(0~3) 위에서만 정의됩니다. 다른 경로에서 NaN 이 되면
     # "vl < best" 가 늘 거짓이라 체크포인트가 조용히 안 남습니다.
-    if a.select == "miss" and (a.label != "ytau" or tau_reg or a.ordinal):
-        print("[error] --select miss 는 --label ytau 회귀에서만 "
+    if a.select == "miss" and (tau_reg or a.ordinal):
+        print("[error] --select miss 는 등급 회귀에서만 "
               "(--target tau / --ordinal 과 함께 못 씁니다)", file=sys.stderr)
         return 1
     # 가중은 y 를 등급 인덱스로 씁니다. tau 회귀의 y 는 연속량(u)이라 무의미하고,
     # ordinal 은 pos_weight 가 따로 있습니다.
-    if a.class_weight and (a.label != "ytau" or tau_reg or a.ordinal):
-        print("[error] --class-weight 는 --label ytau 회귀에서만", file=sys.stderr)
+    if a.class_weight and (tau_reg or a.ordinal):
+        print("[error] --class-weight 는 등급 회귀에서만", file=sys.stderr)
         return 1
-    if a.asym and (a.label != "ytau" or tau_reg or a.ordinal):
-        print("[error] --asym 은 --label ytau 회귀에서만", file=sys.stderr)
+    if a.asym and (tau_reg or a.ordinal):
+        print("[error] --asym 은 등급 회귀에서만", file=sys.stderr)
         return 1
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(0); np.random.seed(0)
@@ -421,12 +405,12 @@ def main() -> int:
                                               M.ship_tgt.to_numpy()) >= lo)
                          & (pair_hash(M.ship_own.to_numpy(),
                                       M.ship_tgt.to_numpy()) < hi))
-    tr_ds = Enc(ds, a.train, mk(0, a.valid_pct), scols, qcols, ai, a.label, a.target)
-    va_ds = Enc(ds, a.train, mk(a.valid_pct, 100), scols, qcols, ai, a.label, a.target)
+    tr_ds = Enc(ds, a.train, mk(0, a.valid_pct), scols, qcols, ai, a.target)
+    va_ds = Enc(ds, a.train, mk(a.valid_pct, 100), scols, qcols, ai, a.target)
     print(f"device {dev}   학습 {len(tr_ds):,}   검증 {len(va_ds):,}")
     print(f"피처셋 {a.feat_set}  시퀀스 {len(qcols)}/{len(feats_all)}  "
           f"정적 {len(scols)}/{len(spec['static_feats'])}   "
-          f"라벨 {a.label}({len(hs)}개 헤드)   "
+          f"라벨 ytau({len(hs)}개 헤드)   "
           f"{'순서형' if a.ordinal else '회귀'}"
           + ("   [접근중만]" if a.approaching_only else ""))
 
@@ -525,7 +509,7 @@ def main() -> int:
             # 두 기준을 항상 함께 찍습니다. 어느 에폭에서 둘이 엇갈리는지
             # 로그만 보고도 알 수 있어야 선택 기준 변경을 검증할 수 있습니다.
             ms = (sel_miss(P[:, 0], Y[:, 0])
-                  if (a.label == "ytau" and not tau_reg and not a.ordinal)
+                  if (not tau_reg and not a.ordinal)
                   else float("nan"))
             vl = ms if a.select == "miss" else mae
             print(f"  ep{ep:>3}  train {tot / n:.5f}  valid MAE {mae:.5f}  "
@@ -579,7 +563,7 @@ def main() -> int:
                   f"   (임계를 분으로 읽으면 {np.round(TAU_MAX - th[::-1], 2)})")
     (ck / "thresholds.json").write_text(json.dumps(
         {"mode": "ordinal" if a.ordinal else "regression",
-         "feat_set": a.feat_set, "label": a.label, "target": a.target,
+         "feat_set": a.feat_set, "label": "ytau", "target": a.target,
          "tau_max": TAU_MAX if tau_reg else None,
          "seq_cols": qcols, "static_cols": scols,
          "thresholds": [t.tolist() for t in ths]}, ensure_ascii=False))
@@ -600,7 +584,7 @@ def main() -> int:
     ti = feats.index("tcpa_min")
     for n in a.eval:
         # 평가는 항상 전체 구간. 열 선택은 학습과 같아야 합니다.
-        e = Enc(ds, [n], None, scols, qcols, None, a.label, a.target)
+        e = Enc(ds, [n], None, scols, qcols, None, a.target)
         if len(e) == 0:
             continue
         dl = DataLoader(e, a.batch * 2, num_workers=a.workers)

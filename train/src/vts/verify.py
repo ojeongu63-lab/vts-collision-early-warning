@@ -223,7 +223,7 @@ def verify(con, name: str, ds: Path, lab: Path, pairs: Path, spec: dict,
     print("\n[F] 누설 검사")
     feats = list(spec["seq_feats"]) + list(spec["static_feats"])
     leak = [f for f in feats
-            if f in LABEL_LIKE or f.startswith(("y_h", "cv_h", "sv10"))]
+            if f in LABEL_LIKE or f.startswith(("y_h", "cv_h"))]
     ok &= chk(len(leak) == 0, "시퀀스·정적 피처에 라벨/미래/옛 정의 열 없음", str(leak))
     lastd = np.asarray(X[idx, -1, fi["dcpa_nm"]])
     corr = np.corrcoef(lastd, YT[idx, 0])[0, 1]

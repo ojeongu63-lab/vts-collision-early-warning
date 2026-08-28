@@ -190,7 +190,7 @@ def pair_hash(own: np.ndarray, tgt: np.ndarray) -> np.ndarray:
                      for k in key], dtype=np.int16)
 
 
-def load_split(ds: Path, cache: Path, names: list[str], hi: int, a,
+def load_split(ds: Path, cache: Path, names: list[str], a,
                names_all: list[str] | None = None):
     """선박쌍 단위 분할.
 
@@ -205,12 +205,8 @@ def load_split(ds: Path, cache: Path, names: list[str], hi: int, a,
     Xt, Yt, Xv, Yv, Cv = [], [], [], [], []
     for n in names:
         F = np.load(cache / f"{n}.npy")
-        if a.label == "ytau":
-            YC = np.load(ds / n / "YTAU.npy")    # (N,2) = [실측, 등속직진 CV]
-            Y, C = YC[:, 0], YC[:, 1]
-        else:
-            Y = np.load(ds / n / "Y.npy")[:, hi]
-            C = np.load(ds / n / "CV.npy")[:, hi]
+        YC = np.load(ds / n / "YTAU.npy")    # (N,2) = [실측, 등속직진 CV]
+        Y, C = YC[:, 0], YC[:, 1]
         M = pd.read_parquet(ds / n / "meta.parquet")
         h = pair_hash(M.ship_own.to_numpy(), M.ship_tgt.to_numpy())
         tr, va = h < a.valid_pct, h >= a.valid_pct
@@ -264,7 +260,6 @@ def main() -> int:
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "preds" / "lgbm"))
     ap.add_argument("--model-dir", default=str(ROOT / "models" / "lgbm"))
-    ap.add_argument("--horizon", type=int, default=10)
     ap.add_argument("--train", nargs="+", default=TRAIN)
     ap.add_argument("--eval", nargs="+", default=EVAL)
     ap.add_argument("--rounds", type=int, default=3000)
@@ -275,8 +270,6 @@ def main() -> int:
                     help="학습셋 디렉터리. 기본 <data-dir>/dataset_actual")
     ap.add_argument("--feat-set", choices=list(FEAT_SETS), default="B",
                     help="A 항적만 / B +제원")
-    ap.add_argument("--label", choices=["y", "ytau"], default="ytau",
-                    help="ytau 등급(τ' 기준). y 는 옛 구간최대 학습셋에서만")
     ap.add_argument("--valid-pct", type=int, default=85,
                     help="선박쌍 해시 기준 학습 비율(퍼센트)")
     ap.add_argument("--approaching-only", action="store_true",
@@ -288,15 +281,6 @@ def main() -> int:
     # 피처 캐시는 학습셋별 — 다른 학습셋의 캐시를 집어 쓰지 않도록
     cache = Path(a.data_dir) / "features" / ds.name
     spec = json.loads((ds / "spec.json").read_text())
-    if a.label == "y":
-        if "horizons" not in spec:
-            print(f"[error] {ds}: 구간최대 라벨(Y/horizons)이 없는 학습셋입니다 — "
-                  f"--label ytau 로 실행하세요", file=sys.stderr)
-            return 1
-        if a.horizon not in spec["horizons"]:
-            print(f"[error] H={a.horizon} 없음", file=sys.stderr)
-            return 1
-    hi = spec["horizons"].index(a.horizon) if a.label == "y" else 0
 
     print("피처 추출...")
     build_cache(ds, cache, a.train + a.eval, spec)
@@ -307,10 +291,9 @@ def main() -> int:
     keep = keep_cols(names, FEAT_SETS[a.feat_set])
     fn = [names[k] for k in keep]
 
-    Xt, Yt, Xv, Yv, Cv = load_split(ds, cache, a.train, hi, a, names)
+    Xt, Yt, Xv, Yv, Cv = load_split(ds, cache, a.train, a, names)
     Xt, Xv = Xt[:, keep], Xv[:, keep]
-    tag = f"H={a.horizon}" if a.label == "y" else "tau"
-    print(f"\n피처셋 {a.feat_set}  라벨 {a.label}({tag})")
+    print(f"\n피처셋 {a.feat_set}  라벨 ytau(tau)")
     print(f"학습 {Xt.shape}  검증 {Xv.shape}  피처 {len(fn)}/{len(names)}")
     print(f"라벨 분포(학습) " + "  ".join(
         f"{GRADES[g]} {100 * (Yt == g).mean():.2f}%" for g in range(4)))
@@ -342,10 +325,10 @@ def main() -> int:
     print(imp.head(20).to_string(index=False))
 
     md = Path(a.model_dir); md.mkdir(parents=True, exist_ok=True)
-    stem = f"h{a.horizon}" if a.label == "y" else "tau"
+    stem = "tau"
     m.save_model(str(md / f"{stem}.txt"))
     (md / f"{stem}_th.json").write_text(json.dumps(
-        {"feat_set": a.feat_set, "label": a.label,
+        {"feat_set": a.feat_set, "label": "ytau",
          "thresholds": th.tolist()}, ensure_ascii=False))
     imp.to_csv(md / f"{stem}_importance.csv", index=False)
 
@@ -361,13 +344,7 @@ def main() -> int:
             # 통과후/CPA불가 구간은 모델을 태우지 않고 평시로 둠
             g = np.where(Fa[:, names.index("tcpa_min_last")] > 0, g, 0).astype(np.int8)
         fp = out / f"{n}.npy"
-        if a.label == "ytau":
-            P = g.astype(np.int8)                   # (N,) 단일 지평
-        else:
-            # 지평별로 따로 학습하므로 기존 파일에 열만 채워 넣습니다
-            P = (np.load(fp) if fp.exists() and np.load(fp).ndim == 2
-                 else np.zeros((len(F), len(spec["horizons"])), dtype=np.int8))
-            P[:, hi] = g
+        P = g.astype(np.int8)                       # (N,) 등급
         np.save(fp, P)
         print(f"  {n}: 예측 저장 {P.shape}")
     return 0
