@@ -128,7 +128,7 @@ def build(data_dir: Path, src_dir: Path) -> pd.DataFrame:
 
     out = pd.concat(parts, ignore_index=True)
     out = out.rename(columns={"code": "ship_code"})
-    # 길이가 곧 사용 가능 여부입니다. SV10 충돌위험도(Ds=3L, Ts=7.85L/SOG)가
+    # 길이가 곧 사용 가능 여부입니다. 제원 피처(길이·너비, 옛 SV10 위험도도 같은 조건)가
     # 쓰는 제원은 길이뿐이고, 길이 결측은 예외 없이 N* 코드 선박입니다.
     out["usable"] = out["loa"].notna()
     return out[["ship_code", "code_ver", "sessions", "n_rows", "mmsi", "mrn",
@@ -179,7 +179,7 @@ def report(t: pd.DataFrame) -> None:
         print(f"    v{ver}  선박 {100 * ok.mean():>5.1f}%   "
               f"행 {100 * (ok * d.n_rows).sum() / d.n_rows.sum():>5.1f}%")
 
-    print("\n  usable (길이 보유 = SV10 위험도 산출 가능)")
+    print("\n  usable (길이 보유 = 제원 피처 산출 가능)")
     for ver in ("1.7", "2.1"):
         d = t[t.code_ver == ver]
         u = d.usable
