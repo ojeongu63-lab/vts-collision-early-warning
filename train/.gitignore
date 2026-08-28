@@ -15,8 +15,14 @@ wheels/
 # Data (large parquet files, not versioned)
 data/
 
-# 진단/판정 리포트 (data/ 와 함께 재생성되는 산출물)
-reports/
+# 진단/판정 리포트 산출물은 무시 — 단 평가 콘솔·라벨 검토 서버 코드는 버전관리 (캐시·시나리오·검사 이미지는 제외)
+reports/*
+!reports/stream_console/
+reports/stream_console/cache/
+reports/stream_console/scenarios/
+!reports/label_review/
+reports/label_review/cache/
+reports/label_review/kcg_areas_check.png
 
 # 학습 산출물 (재학습으로 재생성 / models 76MB)
 models/

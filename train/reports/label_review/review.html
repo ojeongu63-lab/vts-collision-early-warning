@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>라벨 검토 — 실제 근접 사건</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --sea:#0A141C; --panel:#101C26; --panel2:#16242F; --line:#24333F; --line2:#2E4050;
+  --ink:#D8E3EA; --ink2:#93A6B4; --ink3:#5F7381; --accent:#55B7FF; --accent-soft:rgba(85,183,255,.18);
+  --g0:#9FB7C6; --g1:#E8B133; --g2:#F26B35; --g3:#E63C5B; --zone:#2E8B9A; --grpA:#E66A6A; --grpB:#E8B133; --grpR:#55B7FF;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--sea);color:var(--ink);font-family:"IBM Plex Sans KR",system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:13px;line-height:1.4;overflow:hidden}
+.mono{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+.app{display:grid;grid-template-rows:46px 34px 1fr 30px;grid-template-columns:1fr 400px;height:100vh}
+.top,.nav{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.top h1{margin:0;font-size:14px;font-weight:600;white-space:nowrap}
+.top .clock{font-size:15px;font-weight:500;min-width:150px}
+.ctl{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.btn{background:var(--panel2);border:1px solid var(--line2);border-radius:4px;padding:3px 8px;color:var(--ink);white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn[aria-pressed="true"]{background:var(--accent);color:#06131C;border-color:var(--accent)}
+select.btn{padding:3px 6px}
+.slider{flex:1 1 160px;display:flex;align-items:center;gap:8px;min-width:120px}
+.labdef{font-size:11.5px;color:var(--ink2);border:1px solid var(--line2);border-radius:4px;padding:2px 8px;white-space:nowrap}
+.labdef b{color:var(--accent);font-weight:500}
+.chip.gm{background:var(--panel2);color:var(--ink3);border:1px dashed var(--line2)}
+.slider input{flex:1}
+.lab{font-size:11px;color:var(--ink3);letter-spacing:.05em;text-transform:uppercase;margin-right:2px}
+.nav{gap:10px}
+.dens{flex:1 1 200px;height:24px;min-width:120px;position:relative}
+.dens canvas{display:block;width:100%;height:24px;cursor:pointer}
+.casepos{font-size:11.5px;color:var(--ink2);min-width:110px}
+.note{font-size:11px;color:var(--ink3)}
+
+.mapwrap{position:relative;min-width:0;min-height:0}
+canvas#map{display:block;width:100%;height:100%}
+.tip{position:absolute;pointer-events:none;background:rgba(16,28,38,.94);border:1px solid var(--line2);border-radius:4px;padding:6px 8px;font-size:12px;color:var(--ink);display:none;max-width:260px}
+.tip b{color:var(--accent);font-weight:500}
+.legend{position:absolute;left:12px;bottom:12px;background:rgba(16,28,38,.9);border:1px solid var(--line);border-radius:4px;padding:8px 10px;font-size:11.5px;color:var(--ink2);display:grid;gap:3px;max-width:340px}
+.legend .sw{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+.legend .sw.dash{border-top-style:dashed}.legend .sw.dot{border-top-style:dotted}
+.legend .dot{display:inline-block;width:8px;height:8px;border-radius:50%;vertical-align:middle;margin-right:8px;margin-left:5px}
+.info{position:absolute;right:12px;top:12px;background:rgba(16,28,38,.94);border:1px solid var(--line2);border-radius:4px;padding:8px 10px;font-size:12px;min-width:210px;display:none}
+.info h4{margin:0 0 4px;font-size:12.5px;font-weight:600;color:var(--accent)}
+.info .row{display:flex;justify-content:space-between;gap:12px;color:var(--ink2)}
+.info .row b{color:var(--ink);font-weight:500}
+.loading{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:rgba(16,28,38,.9);border:1px solid var(--line2);border-radius:4px;padding:4px 10px;font-size:12px;color:var(--ink2);display:none}
+.tlwrap{position:absolute;left:0;right:0;bottom:0;height:206px;background:rgba(10,20,28,.94);border-top:1px solid var(--line2);display:none}
+.tlwrap .hd{display:flex;gap:12px;align-items:center;padding:4px 12px;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden}
+.tlwrap .hd b{color:var(--ink);font-weight:500}
+.tlwrap canvas{display:block;width:100%;height:176px;cursor:crosshair}
+.tlwrap .close{margin-left:auto;padding:1px 8px;font-size:11.5px}
+
+.side{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--panel)}
+.side .hd{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.side .hd h2{margin:0;font-size:13px;font-weight:600}
+.side .hd label{font-size:11.5px;color:var(--ink2);display:flex;align-items:center;gap:4px}
+.cnt{display:flex;gap:6px;margin-left:auto}
+.chip{display:inline-block;min-width:22px;text-align:center;padding:0 6px;border-radius:3px;font-size:11px;line-height:18px;font-weight:600;color:#06131C}
+.chip.g1{background:var(--g1)}.chip.g2{background:var(--g2)}.chip.g3{background:var(--g3);color:#fff}.chip.g0{background:var(--panel2);color:var(--ink2);border:1px solid var(--line2)}
+.list{overflow:auto;flex:1;min-height:0}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;width:100%;text-align:left;padding:7px 12px;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);align-items:center}
+.row:hover{background:var(--panel2)}
+.row[aria-selected="true"]{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.row .ships{font-size:12.5px}
+.row .since{font-size:11px;color:var(--ink3)}
+.row .sub{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--ink2)}
+.row .sub b{color:var(--ink);font-weight:500}
+.tag{font-size:10.5px;padding:0 5px;border-radius:3px;border:1px solid;line-height:16px}
+.tag.A{color:var(--grpA);border-color:var(--grpA)}.tag.B{color:var(--grpB);border-color:var(--grpB)}.tag.R{color:var(--grpR);border-color:var(--grpR)}.tag.fx{color:var(--ink3);border-color:var(--line2)}.tag.hold{color:#4CC38A;border-color:#4CC38A}.tag.mask{color:var(--grpA);border-color:var(--grpA)}
+.empty{padding:30px 12px;color:var(--ink3);text-align:center}
+
+.status{grid-column:1/-1;display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--panel);border-top:1px solid var(--line);font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden}
+.status b{color:var(--ink);font-weight:500}
+.status .sp{margin-left:auto;color:var(--ink3)}
+kbd{font-family:inherit;border:1px solid var(--line2);border-radius:3px;padding:0 4px;font-size:10.5px;background:var(--panel2)}
+@media (max-width:1100px){.app{grid-template-columns:1fr 320px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <h1>라벨 검토</h1>
+    <select class="btn" id="ses" aria-label="세션"></select>
+    <span class="clock mono" id="clock">—</span>
+    <div class="ctl">
+      <button class="btn" id="play">▶ 재생</button>
+      <button class="btn" id="stepb" title="10초 뒤로 (Shift: 1분)">‹</button>
+      <button class="btn" id="stepf" title="10초 앞으로 (Shift: 1분)">›</button>
+      <select class="btn" id="speed" aria-label="재생 속도"></select>
+    </div>
+    <div class="slider"><input type="range" id="slider" min="0" max="0" value="0" aria-label="시각"><span class="mono" id="tickno" style="color:var(--ink3);font-size:11px;min-width:60px"></span></div>
+    <span class="labdef" id="labdef" title="라벨 정의 — data/labels_actual/spec.json">라벨: <b>실제 근접 사건</b></span>
+    <div class="ctl"><button class="btn" id="scope" aria-pressed="true" title="두 척 중 한 척이라도 4개 관제 섹터 안에 있는 조우쌍만 표시·집계·항법">관제범위</button>
+      <select class="btn" id="landmode" title="두 척을 잇는 직선이 해안선·방파제와 교차하는 쌍의 처리 (라벨에서는 이미 마스크되므로 여기서는 평시 쌍 표시에만 영향)"><option value="off">육지: 미적용</option><option value="show">육지: 제외+표시</option><option value="ex">육지: 제외</option></select>
+      <button class="btn" id="vec" aria-pressed="true">벡터</button><button class="btn" id="fit" title="화면 맞춤">맞춤</button>
+      <select class="btn" id="basemap" aria-label="배경 지도"><option value="dark">지도: 어두운</option><option value="light">지도: 밝은</option><option value="osm">지도: OSM</option><option value="none">지도: 없음</option></select></div>
+  </div>
+  <div class="nav">
+    <span class="lab">밀도</span><div class="dens"><canvas id="dens"></canvas></div>
+    <span class="lab">사례</span><select class="btn" id="cat"></select>
+    <select class="btn" id="ming" title="에피소드 최고 등급 하한 (마스크 구간은 등급이 없어 항상 통과)"><option value="0">등급 무관</option><option value="1">W 이상</option><option value="2">A 이상</option><option value="3">E 만</option></select>
+    <button class="btn" id="prev" title="이전 사례 (p)">‹ 이전</button><button class="btn" id="next" title="다음 사례 (n)">다음 ›</button>
+    <span class="casepos mono" id="casepos"></span><span class="note" id="catdesc"></span>
+  </div>
+
+  <div class="mapwrap" id="mapwrap">
+    <canvas id="map"></canvas>
+    <div class="tip" id="tip"></div>
+    <div class="info" id="info"></div>
+    <div class="loading" id="loading">조각 불러오는 중…</div>
+    <div class="legend" id="legend"></div>
+    <div class="tlwrap" id="tlwrap"><div class="hd" id="tlhd"></div><canvas id="tl"></canvas></div>
+  </div>
+
+  <aside class="side">
+    <div class="hd"><h2>라벨 쌍</h2><label><input type="checkbox" id="onlyflag"> 플래그만</label><button class="btn" id="unfocus" style="display:none;padding:2px 8px;font-size:11.5px">전체 보기</button><div class="cnt" id="cnt"></div></div>
+    <div class="list" id="list"></div>
+  </aside>
+
+  <div class="status" id="status"></div>
+</div>
+
+<script>
+// ============================================================================
+// 라벨 검토 화면 — 서버(server.py)에서 20분 조각을 받아 10초 틱으로 재생. 라벨(y_tau, 실제 근접 사건 기준)이 곧 경보.
+// 쌍 행: 0 a · 1 b · 2 등급(-1 마스크) · 3 τ′ · 4 DCPA · 5 TCPA · 6 거리 · 7 ecm_ab · 8 ecm_ba · 9 sid · 10 사건구간 · 11 CPA상태 · 12 플래그 · 13 CV등급 · 14 육지 · 15 학습제외 · 16 마스크 사유
+// ============================================================================
+const TK = 10; let CH = 1200;
+const GN = ["평시","Warning","Alarm","Emergency"], GC = ["#9FB7C6","#E8B133","#F26B35","#E63C5B"];
+const CPAN = ["접근","멀어짐","무운동"], CPAC = ["#4CC38A","#93A6B4","#C46BD8"];
+const ZONE_SHORT = {zone1_gamcheon_namoehang:"감천·남외항", zone2_bukhang:"북항", zone3_oecheuk:"외측", zone4_shinhang:"신항"};
+// CARTO 기본 지도는 2026-08 부터 API 키를 요구 → OpenStreetMap 표준 타일. '어두운'은 캔버스 필터로 반전·감쇠
+const TILES = {styles:{
+  dark:{url:"https://tile.openstreetmap.org/{z}/{x}/{y}.png", sub:1, dim:0.32, filter:"invert(1) hue-rotate(195deg) saturate(.35) brightness(.85)", attr:"© OpenStreetMap contributors"},
+  light:{url:"https://tile.openstreetmap.org/{z}/{x}/{y}.png", sub:1, dim:0.25, attr:"© OpenStreetMap contributors"},
+  osm:{url:"https://tile.openstreetmap.org/{z}/{x}/{y}.png", sub:1, dim:0.45, attr:"© OpenStreetMap contributors"}}};
+let SES = [], S = null, ST = null, DENS = null, CASES = null, EPI = new Map();   // 세션들, 현재 세션, 정적 층, 밀도, 사례, sid→경보 에피소드
+const chunks = new Map(), pending = new Map();
+let TL = null;                     // 선택한 조우쌍 시계열
+const st = {ep:0, playing:false, selSid:null, selShip:null, focus:false, hover:null, zoom:1, panX:0, panY:0, basemap:"dark",
+            scope:true, land:"off", vec:true, cat:"all", minG:1, onlyFlag:false, caseIdx:-1, session:null};
+try{ const s = JSON.parse(localStorage.getItem("review.state")||"null"); if(s){ Object.assign(st, {session:s.session||null, ep:s.ep||0, scope:(typeof s.scope==="boolean")?s.scope:true, land:s.land||"off", cat:s.cat||"all", minG:(s.minG==null?1:s.minG), basemap:s.basemap||"dark", onlyFlag:!!s.onlyFlag}); } }catch(e){}
+function save(){ try{ localStorage.setItem("review.state", JSON.stringify({session:S&&S.name, ep:st.ep, scope:st.scope, land:st.land, cat:st.cat, minG:st.minG, basemap:st.basemap, onlyFlag:st.onlyFlag})); }catch(e){} }
+
+function pad(n){ return String(n).padStart(2,"0"); }
+function fmtT(ep){ const d = new Date(ep*1000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`; }
+function fmtHM(ep){ const d = new Date(ep*1000); return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
+function nz(v, d){ return (v===null||v===undefined) ? d : v; }
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function durText(sec){ return sec < 120 ? `${sec}초` : `${Math.floor(sec/60)}분`; }
+async function getJ(url){ const r = await fetch(url); if(r.status===202) return {__wait:true}; if(!r.ok) throw new Error(url+" "+r.status); return r.json(); }
+
+// ---- 조각 관리 ---------------------------------------------------------------
+function chunkAt(ep){ return chunks.get(Math.floor(ep/CH)*CH); }
+function ensure(t0){
+  t0 = Math.floor(t0/CH)*CH;
+  if(chunks.has(t0)) return Promise.resolve(chunks.get(t0));
+  if(pending.has(t0)) return pending.get(t0);
+  const ses = S.name;
+  const p = getJ(`/api/chunk?s=${ses}&t0=${t0}`).then(c=>{ pending.delete(t0); if(S && S.name===ses && !c.__wait){ chunks.set(t0, c); evict(); } return c; }).catch(e=>{ pending.delete(t0); throw e; });
+  pending.set(t0, p); return p;
+}
+function evict(){ if(chunks.size <= 10) return; const keys = [...chunks.keys()].sort((a,b)=>Math.abs(b-st.ep)-Math.abs(a-st.ep)); while(chunks.size > 10) chunks.delete(keys.shift()); }
+function frameAt(ep){ const c = chunkAt(ep); if(!c) return null; const f = c.frames[Math.round((ep-c.t0)/TK)]; return f ? {c, f} : null; }
+function seek(ep, cb){
+  ep = Math.max(S.t0, Math.min(S.t1, Math.round(ep/TK)*TK)); st.ep = ep;
+  const have = !!frameAt(ep);
+  ensure(ep).then(()=>{ renderAll(); if(cb) cb(); });
+  if(!have) renderAll();
+}
+
+// ---- 관제범위 · 필터 ------------------------------------------------------------
+function pip(lon, lat, pts){ let c = false; for(let i=0, j=pts.length-1; i<pts.length; j=i++){ const yi=pts[i][0], xi=pts[i][1], yj=pts[j][0], xj=pts[j][1]; if(((yi>lat)!==(yj>lat)) && (lon < (xj-xi)*(lat-yi)/(yj-yi)+xi)) c = !c; } return c; }
+let zoneCacheT = -1, zoneCache = null;
+function zonesOf(f){ if(zoneCacheT===f.t) return zoneCache; const m = new Map(); for(const s of f.ships){ let z = ""; for(const zn of ST.zones){ if(pip(s[2], s[1], zn.points)){ z = zn.key; break; } } m.set(s[0], z); } zoneCacheT = f.t; zoneCache = m; return m; }
+function scoped(f){
+  const zm = zonesOf(f); const out = [], ex = [];
+  for(const p of f.pairs){ const za = zm.get(p[0])||"", zb = zm.get(p[1])||""; p.zs = [...new Set([za, zb].filter(Boolean))];
+    if(st.scope && !p.zs.length) continue;
+    if(st.land!=="off" && p[14]===1){ ex.push(p); continue; }
+    out.push(p); }
+  out.excluded = ex; return out;
+}
+function py(p){ return p[2] < 0 ? 0 : p[2]; }                 // 지도·목록이 쓰는 등급 (마스크는 평시처럼 그리되 따로 셈)
+function masked(p){ return p[2] === -1; }
+function maskName(i){ const k = ST && ST.mask_reasons ? ST.mask_reasons[i] : ""; return (ST && ST.mask_labels && ST.mask_labels[k]) || k || "제외"; }
+function flagTags(fl){ if(!fl || !ST) return ""; return ST.flags.filter(x=>fl & x.bit).map(x=>`<span class="tag ${x.group}">${esc(x.label)}</span>`).join(""); }
+function sinceText(sid, ep){ const L = EPI.get(sid); if(!L) return ""; for(const [a,b] of L){ if(ep>=a && ep<=b) return durText(ep-a)+"째"; } return ""; }
+
+// ---- 투영 (웹 머케이터) -----------------------------------------------------------
+const cv = document.getElementById("map"), ctx = cv.getContext("2d");
+let W=0, H=0, base=1, mx0=0, my1=0, BBOX=[34.7,128.7,35.25,129.4];
+const MERC = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360)) * 180/Math.PI;
+function fit(){ const [la0, lo0, la1, lo1] = BBOX; mx0 = lo0; my1 = MERC(la1); const dx = lo1-lo0, dy = MERC(la1)-MERC(la0); base = Math.min((W-40)/dx, (H-40)/dy); st.zoom = 1; st.panX = (W - dx*base)/2; st.panY = (H - dy*base)/2; }
+function X(lon){ return st.panX + (lon-mx0)*base*st.zoom; }
+function Ym(my){ return st.panY + (my1-my)*base*st.zoom; }
+function Y(lat){ return Ym(MERC(lat)); }
+function nmPx(){ const phi = (BBOX[0]+BBOX[2])/2*Math.PI/180; return base*st.zoom/60/Math.cos(phi); }
+function resize(){ const r = cv.parentElement.getBoundingClientRect(); const dpr = window.devicePixelRatio||1; W = r.width; H = r.height; cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr); ctx.setTransform(dpr,0,0,dpr,0,0); }
+const tileCache = new Map(); let tileTimer = null;
+function drawTiles(){
+  if(st.basemap==="none") return; const sty = TILES.styles[st.basemap]; if(!sty) return;
+  const pxPerLon = base*st.zoom; let z = Math.round(Math.log2(pxPerLon*360/256)); z = Math.max(8, Math.min(18, z)); const n = 1<<z;
+  const lonL = mx0 - st.panX/pxPerLon, lonR = lonL + W/pxPerLon; const myT = my1 + st.panY/pxPerLon, myB = myT - H/pxPerLon;
+  const x0 = Math.floor((lonL+180)/360*n), x1 = Math.floor((lonR+180)/360*n); const y0 = Math.floor((180-myT)/360*n), y1 = Math.floor((180-myB)/360*n);
+  ctx.filter = sty.filter || "none";
+  for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++){ if(x<0||y<0||x>=n||y>=n) continue; const key = `${z}/${x}/${y}`; let im = tileCache.get(key);
+    if(!im){ im = new Image(); im.src = sty.url.replace("{z}",z).replace("{x}",x).replace("{y}",y).replace("{s}", "abcd"[(x+y)%(sty.sub||1)]); im.onload = ()=>{ clearTimeout(tileTimer); tileTimer = setTimeout(draw, 40); }; tileCache.set(key, im); }
+    if(im.complete && im.naturalWidth){ const lonA = x/n*360-180, lonB = (x+1)/n*360-180, myA = 180 - y/n*360, myB2 = 180 - (y+1)/n*360; ctx.drawImage(im, X(lonA), Ym(myA), X(lonB)-X(lonA)+0.5, Ym(myB2)-Ym(myA)+0.5); } }
+  ctx.filter = "none";
+  ctx.fillStyle = `rgba(10,20,28,${sty.dim})`; ctx.fillRect(0,0,W,H);
+}
+function poly(lines, col, wdt, dash, close){ ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.setLineDash(dash||[]); ctx.beginPath(); for(const ln of lines){ ln.forEach((p,i)=>{ const x=X(p[1]), y=Y(p[0]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); if(close) ctx.closePath(); } ctx.stroke(); ctx.setLineDash([]); }
+function drawStatic(){
+  ctx.strokeStyle = "rgba(255,255,255,.05)"; ctx.lineWidth = 1; ctx.font = "10px IBM Plex Mono, monospace"; ctx.fillStyle = "#3F5262";
+  for(let la = Math.ceil(BBOX[0]/0.05)*0.05; la <= BBOX[2]; la += 0.05){ const y = Y(la); ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); ctx.fillText(la.toFixed(2)+"°N", 4, y-3); }
+  for(let lo = Math.ceil(BBOX[1]/0.05)*0.05; lo <= BBOX[3]; lo += 0.05){ const x = X(lo); ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); ctx.fillText(lo.toFixed(2)+"°E", x+3, H-6); }
+  if(ST.khoa && ST.khoa.coast.length) poly(ST.khoa.coast, "#8C7B5E", 1.2); else if(ST.overlay) poly(ST.overlay.features.coast, "#8C7B5E", 1.2);
+  if(ST.overlay) poly(ST.overlay.features.structure, "#6E8494", 0.8);
+  if(ST.khoa) for(const t of ST.khoa.tss) poly([t.points], "#C46BD8", 1.0, [6,4], true);
+  // 정박지 (해경) — 다각형/점(반경)
+  for(const a of ST.kcg.anchorages){
+    ctx.fillStyle = "rgba(232,177,51,.09)"; ctx.strokeStyle = "rgba(232,177,51,.7)"; ctx.lineWidth = 1;
+    if(a.kind==="polygon"){ ctx.beginPath(); a.points.forEach((p,i)=>{ const x=X(p[1]), y=Y(p[0]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath(); ctx.fill(); ctx.stroke();
+      if(st.zoom>1.3){ const cx = a.points.reduce((s,p)=>s+X(p[1]),0)/a.points.length, cy = a.points.reduce((s,p)=>s+Y(p[0]),0)/a.points.length; ctx.fillStyle = "rgba(232,177,51,.8)"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.textAlign="center"; ctx.fillText(a.name, cx, cy); ctx.textAlign="start"; } }
+    else { const r = (a.radius_m||500)/1852*nmPx(); ctx.beginPath(); ctx.arc(X(a.center[1]), Y(a.center[0]), r, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+      if(st.zoom>1.3){ ctx.fillStyle = "rgba(232,177,51,.8)"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.textAlign="center"; ctx.fillText(a.name, X(a.center[1]), Y(a.center[0])-r-3); ctx.textAlign="start"; } }
+  }
+  for(const a of ST.kcg.pilot_areas) poly([a.points], "rgba(196,107,216,.7)", 1.0, [2,4], true);
+  if(ST.khoa && st.zoom>3){ ctx.fillStyle = "rgba(147,166,180,.7)"; for(const b of ST.khoa.berths){ ctx.fillRect(X(b[1])-2, Y(b[0])-2, 4, 4); } }
+  for(const z of ST.zones){ ctx.beginPath(); z.points.forEach((p,i)=>{ const x=X(p[1]), y=Y(p[0]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath(); ctx.fillStyle = "rgba(46,139,154,.06)"; ctx.fill(); ctx.strokeStyle = "rgba(46,139,154,.55)"; ctx.lineWidth = 1.2; ctx.stroke();
+    const cx = z.points.reduce((s,p)=>s+X(p[1]),0)/z.points.length, cy = z.points.reduce((s,p)=>s+Y(p[0]),0)/z.points.length; ctx.fillStyle = "rgba(46,139,154,.8)"; ctx.font = "11px IBM Plex Sans KR, sans-serif"; ctx.textAlign="center"; ctx.fillText(z.label, cx, cy); ctx.textAlign="start"; }
+  const nm = nmPx(); ctx.strokeStyle = "#93A6B4"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W-30-nm, H-14); ctx.lineTo(W-30, H-14); ctx.stroke(); ctx.fillStyle = "#93A6B4"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.textAlign="right"; ctx.fillText("1 nm", W-30, H-18); ctx.textAlign="start";
+}
+
+// ---- 그리기 ---------------------------------------------------------------------
+let shipPos = new Map();
+function draw(){
+  ctx.fillStyle = "#0A141C"; ctx.fillRect(0,0,W,H);
+  if(!ST) return;
+  drawTiles(); drawStatic();
+  const r = frameAt(st.ep); if(!r) return;
+  const {c, f} = r; const zm = zonesOf(f);
+  let ships = f.ships, pairsToDraw = scoped(f);
+  if(st.focus && st.selSid!=null){
+    const fp = f.pairs.find(p=>c.sids[p[9]]===st.selSid);
+    if(fp){ ships = f.ships.filter(s=>s[0]===fp[0]||s[0]===fp[1]); pairsToDraw = [fp];
+      const a = ships.find(s=>s[0]===fp[0]), b = ships.find(s=>s[0]===fp[1]);
+      if(a && b){ const cx = (X(a[2])+X(b[2]))/2, cy = (Y(a[1])+Y(b[1]))/2; st.panX += W/2 - cx; st.panY += H/2 - (cy + 88); }
+    } else { ships = []; pairsToDraw = []; }
+  }
+  shipPos = new Map(); const worst = new Map();
+  for(const s of ships) shipPos.set(s[0], [X(s[2]), Y(s[1]), s[3], s[4], s[5], s[6]]);
+  if(st.land==="show" && !st.focus && pairsToDraw.excluded){ ctx.strokeStyle = "rgba(147,166,180,.5)"; ctx.lineWidth = 1; ctx.setLineDash([3,5]);
+    for(const p of pairsToDraw.excluded){ const a = shipPos.get(p[0]), b = shipPos.get(p[1]); if(!a||!b) continue; ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); } ctx.setLineDash([]); }
+  for(const p of pairsToDraw){
+    const y = py(p); const a = shipPos.get(p[0]), b = shipPos.get(p[1]); if(!a||!b) continue;
+    const sid = c.sids[p[9]]; const sel = st.selSid===sid;
+    if(y>0){ worst.set(p[0], Math.max(worst.get(p[0])||0, y)); worst.set(p[1], Math.max(worst.get(p[1])||0, y));
+      ctx.strokeStyle = GC[y]; ctx.lineWidth = sel?3.5:(y>=2?2.2:1.4); ctx.setLineDash(p[10] ? [] : [6,3]);   // 사건 구간(≤0.5nm) = 실선, 예고 = 긴 점선
+      ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); ctx.setLineDash([]);
+      if(p[12]){ const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2; ctx.fillStyle = (p[12] & 0xC8) ? "#E66A6A" : "#E8B133"; ctx.beginPath(); ctx.arc(mx, my, 3, 0, Math.PI*2); ctx.fill(); }   // 플래그 표식 (A 묶음 붉은 점)
+    }
+    else if(masked(p) && p[10] && (sel || !st.scope || p.zs.length)){ ctx.strokeStyle = p[16]===1 ? "rgba(95,115,129,.5)" : "rgba(230,106,106,.55)"; ctx.lineWidth = sel?2.5:1; ctx.setLineDash([2,3]); ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); ctx.setLineDash([]); }   // 마스크된 근접 구간: 범위 밖 회색, 규칙 제외 붉은 점선
+    else if(sel || (st.selShip!=null && (c.codes[p[0]]===st.selShip||c.codes[p[1]]===st.selShip))){ ctx.strokeStyle = "rgba(85,183,255,.5)"; ctx.lineWidth = 1; ctx.setLineDash([2,4]); ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  const nm = nmPx();
+  for(const s of ships){
+    const [x,y,cog,sog,ip,anch] = shipPos.get(s[0]); const code = c.codes[s[0]], loa = c.loa[s[0]];
+    const g = worst.get(s[0])||0; const col = g? GC[g] : (ip? "#5F7381" : "#9FB7C6");
+    const L = loa ? Math.min(11, Math.max(5, 4 + loa/40)) : 5;
+    const outside = st.scope && !(zm.get(s[0])); ctx.globalAlpha = outside ? .35 : 1;
+    if(st.vec && sog>=0.5){ const len = sog*(6/60)*nm; const r2 = cog*Math.PI/180; ctx.strokeStyle = col; ctx.globalAlpha=.7; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+Math.sin(r2)*len, y-Math.cos(r2)*len); ctx.stroke(); ctx.globalAlpha=1; }
+    ctx.fillStyle = col;
+    if(sog>=0.5){ const r2 = cog*Math.PI/180; ctx.save(); ctx.translate(x,y); ctx.rotate(r2); ctx.beginPath(); ctx.moveTo(0,-L); ctx.lineTo(L*0.6,L*0.8); ctx.lineTo(0,L*0.4); ctx.lineTo(-L*0.6,L*0.8); ctx.closePath(); ctx.fill(); ctx.restore(); }
+    else if(anch){ ctx.strokeStyle = col; ctx.lineWidth = 1.4; const rr = Math.max(3,L*0.5); ctx.beginPath(); ctx.arc(x,y,rr,0,Math.PI*2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x,y-rr-3); ctx.lineTo(x,y+rr+3); ctx.moveTo(x-rr,y+rr); ctx.lineTo(x+rr,y+rr); ctx.stroke(); }   // 투묘 추정
+    else { ctx.beginPath(); ctx.arc(x,y,Math.max(2.5,L*0.45),0,Math.PI*2); ctx.fill(); }
+    if(g>=2 || code===st.selShip || s[0]===st.hover){ ctx.strokeStyle = g>=2?GC[g]:"#55B7FF"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x,y,L+5,0,Math.PI*2); ctx.stroke(); }
+    if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.fillStyle = g? GC[g] : "#93A6B4"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.fillText(code, x+L+4, y+3); }
+    ctx.globalAlpha = 1;
+  }
+  if(st.focus && st.selSid!=null){ ctx.fillStyle = "rgba(216,227,234,.85)"; ctx.font = "12px IBM Plex Sans KR, sans-serif"; ctx.fillText("집중 보기 — 선택한 조우쌍만 표시 · Esc 또는 '전체 보기'로 해제", 14, 20); }
+}
+function focusFit(){
+  const r = frameAt(st.ep); if(!r) return; const {c, f} = r; const fp = f.pairs.find(p=>c.sids[p[9]]===st.selSid); if(!fp) return;
+  const a = f.ships.find(s=>s[0]===fp[0]), b = f.ships.find(s=>s[0]===fp[1]); if(!a||!b) return;
+  const dLon = Math.abs(a[2]-b[2]); const spanX = Math.max(dLon*base, 1e-6), spanY = Math.max((MERC(Math.max(a[1],b[1]))-MERC(Math.min(a[1],b[1])))*base, 1e-6);
+  const minSpan = base/60/Math.cos((BBOX[0]+BBOX[2])/2*Math.PI/180);
+  st.zoom = Math.min(12, Math.max(1, 0.4*Math.min(W/Math.max(spanX, minSpan), (H-206)/Math.max(spanY, minSpan))));
+}
+
+// ---- 목록 · 정보 · 상태 -------------------------------------------------------------
+function renderList(){
+  const list = document.getElementById("list"); const r = frameAt(st.ep);
+  if(!r){ list.innerHTML = '<div class="empty">조각 불러오는 중…</div>'; document.getElementById("cnt").innerHTML = ""; document.getElementById("status").innerHTML = `<span>조각 불러오는 중…</span>`; return; }
+  const {c, f} = r; const sc = scoped(f);
+  let rows = sc.filter(p=>py(p)>0); if(st.onlyFlag) rows = rows.filter(p=>p[12]);
+  rows.sort((a,b)=> py(b)-py(a) || (nz(a[3],99)-nz(b[3],99)));
+  const cnt = [0,0,0,0]; sc.forEach(p=>cnt[py(p)]++); const nMask = sc.filter(masked).length, nMaskNear = sc.filter(p=>masked(p) && p[10]).length;
+  document.getElementById("cnt").innerHTML = [3,2,1].map(g=>`<span class="chip g${g}" title="${GN[g]}">${GN[g][0]} ${cnt[g]}</span>`).join("");
+  if(!rows.length){ list.innerHTML = '<div class="empty">라벨 쌍 없음</div>'; }
+  else list.innerHTML = rows.map(p=>{
+    const a = c.codes[p[0]], b = c.codes[p[1]], y = py(p), sid = c.sids[p[9]];
+    const zs = (p.zs||[]).map(z=>ZONE_SHORT[z]||z).join("·") || "범위 밖";
+    return `<button class="row" data-sid="${esc(sid)}" aria-selected="${st.selSid===sid}">
+      <span><span class="chip g${y}">${GN[y][0]}</span></span><span class="ships mono">${esc(a)} ↔ ${esc(b)} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${sinceText(sid, f.t)}</span>
+      <span class="sub"><span>${esc(a)} 관점 <b>${p[7]}</b></span><span>${esc(b)} 관점 <b>${p[8]}</b></span>
+      <span>τ′ <b class="mono">${p[3]==null?"–":p[3].toFixed(1)}</b>분</span><span>DCPA <b class="mono">${p[4]==null?"–":p[4].toFixed(2)}</b></span><span>TCPA <b class="mono">${p[5]==null?"–":p[5].toFixed(1)}</b></span><span>거리 <b class="mono">${p[6]==null?"–":p[6].toFixed(2)}</b></span>
+      <span style="color:${CPAC[p[11]]}">${CPAN[p[11]]}</span>${p[10]?'<span class="tag hold" title="두 척이 0.5nm 안 — 사건 구간">사건 구간</span>':""}${p[13]?`<span>CV <b style="color:${GC[p[13]]}">${GN[p[13]][0]}</b></span>`:""}${flagTags(p[12])}</span></button>`;
+  }).join("");
+  list.onclick = e=>{ const b = e.target.closest(".row"); if(!b) return; const sid = b.dataset.sid;
+    if(st.focus && st.selSid===sid){ unfocus(); } else { selectSid(sid); focusFit(); } renderAll(); };
+  document.getElementById("unfocus").style.display = st.focus ? "" : "none";
+  const nLab = cnt[1]+cnt[2]+cnt[3]; const secCnt = {}; for(const z of ST.zones) secCnt[z.key] = 0; sc.forEach(p=>{ if(py(p)>0) for(const z of (p.zs||[])) secCnt[z]++; });
+  const secTxt = ST.zones.map(z=>`${ZONE_SHORT[z.key]||z.label} <b>${secCnt[z.key]}</b>`).join(" · ");
+  const nStop = f.ships.filter(s=>s[4]<0.5).length, nAnch = f.ships.filter(s=>s[6]).length, nFlag = rows.filter(p=>p[12]).length;
+  document.getElementById("status").innerHTML = `<span>선박 <b>${f.ships.length}</b> <span style="color:var(--ink3)">(정지 ${nStop} · 투묘 추정 ${nAnch})</span></span><span>감시 쌍 <b>${sc.length}</b>${st.scope?`<span style="color:var(--ink3)"> / 전체 ${f.pairs.length}</span>`:""}</span>${st.land!=="off"?`<span>육지 제외 <b>${(sc.excluded||[]).length}</b></span>`:""}<span>라벨 쌍 <b>${nLab}</b> (W ${cnt[1]} · A ${cnt[2]} · E ${cnt[3]}) · 마스크 <b>${nMask}</b><span style="color:var(--ink3)"> (근접 ${nMaskNear})</span> · 플래그 <b>${nFlag}</b></span><span>섹터별: ${secTxt}</span><span class="sp">조각 ${chunks.size}개 · <kbd>space</kbd> 재생 <kbd>←→</kbd> 10초 <kbd>⇧←→</kbd> 1분 <kbd>n</kbd><kbd>p</kbd> 사례</span>`;
+}
+function renderInfo(){
+  const box = document.getElementById("info"); const r = frameAt(st.ep);
+  if(st.selShip==null || !r){ box.style.display="none"; return; }
+  const {c, f} = r; const ci = c.codes.indexOf(st.selShip); const s = f.ships.find(x=>x[0]===ci);
+  const pairs = f.pairs.filter(p=>p[0]===ci||p[1]===ci);
+  box.style.display = "block";
+  box.innerHTML = `<h4 class="mono">${esc(st.selShip)}</h4>` + (s ? `<div class="row"><span>속력</span><b class="mono">${s[4].toFixed(1)} kt</b></div><div class="row"><span>침로</span><b class="mono">${s[3].toFixed(0)}°</b></div>${s[6]?'<div class="row"><span>상태</span><b>투묘 추정</b></div>':""}` : `<div class="row"><span>이 틱에 위치 없음</span></div>`)
+    + `<div class="row"><span>길이</span><b class="mono">${nz(ci>=0?c.loa[ci]:null,"–")} m</b></div><div class="row"><span>선종</span><b>${esc(nz(ci>=0?c.type[ci]:null,"–"))}</b></div><div class="row"><span>감시 중 상대</span><b>${pairs.length}척</b></div>`
+    + pairs.map(p=>{ const other = p[0]===ci? p[1] : p[0]; return `<div class="row"><span class="mono">${esc(c.codes[other])}</span>${masked(p) ? `<b style="color:var(--ink3)">마스크 · ${esc(maskName(p[16]))}</b>` : `<b style="color:${GC[py(p)]}">${GN[py(p)]}</b>`}</div>`; }).join("");
+}
+function renderAll(){
+  draw(); renderList(); renderInfo(); renderTimeline(); renderDensity();
+  document.getElementById("clock").textContent = fmtT(st.ep);
+  document.getElementById("tickno").textContent = `${((st.ep-S.t0)/3600).toFixed(1)}h / ${S.hours}h`;
+  document.getElementById("slider").value = (st.ep - S.t0)/TK;
+  document.getElementById("loading").style.display = frameAt(st.ep) ? "none" : "block";
+  const c = chunkAt(st.ep); if(c && st.ep - c.t0 >= CH/2 && st.ep + CH <= S.t1) ensure(c.t0 + CH).catch(()=>{});
+  updateCasePos(); save();
+}
+
+// ---- 타임라인 (선택한 조우쌍의 전체 시계열) ------------------------------------------
+// 행: 0 ep · 1 등급(-1 마스크) · 2 τ′ · 3 DCPA · 4 TCPA · 5 거리 · 6 사건구간 · 7 T*뒤 · 8 CPA상태 · 9 CV등급 · 10 ecm_ab · 11 ecm_ba · 12 플래그 · 13 sog_a · 14 sog_b · 15 학습제외 · 16 마스크 사유 · 17 T* · 18 event_id
+const tlc = document.getElementById("tl"), tctx = tlc.getContext("2d");
+function selectSid(sid){
+  st.selSid = sid; st.selShip = null; st.focus = true;
+  if(!TL || TL.sid!==sid){ TL = {sid, rows:null}; getJ(`/api/sid?s=${S.name}&sid=${encodeURIComponent(sid)}`).then(d=>{ if(st.selSid!==sid) return; TL = d; TL.tmin = null; let best = 1e9; for(const r of d.rows){ if(r[5]!=null && r[5] < best){ best = r[5]; TL.tmin = r[0]; TL.rmin = r[5]; } } renderTimeline(); }); }
+}
+function unfocus(){ st.focus = false; st.selSid = null; TL = null; fit(); }
+function renderTimeline(){
+  const wrap = document.getElementById("tlwrap");
+  if(!st.selSid || !TL){ wrap.style.display = "none"; return; }
+  wrap.style.display = "block";
+  const hd = document.getElementById("tlhd");
+  if(!TL.rows){ hd.innerHTML = `<span>시계열 불러오는 중…</span>`; return; }
+  const R = TL.rows; if(!R.length){ hd.innerHTML = "<span>시계열 없음</span>"; return; }
+  const t0 = R[0][0], t1 = R[R.length-1][0]; let fl = 0; R.forEach(r=>fl |= r[12]);
+  const events = new Map(); for(const r of R){ if(r[18]>=0 && r[1]>=0 && r[17]!=null) events.set(r[18], r[17]); }   // event_id → T*
+  const reasons = [...new Set(R.filter(r=>r[1]===-1).map(r=>r[16]))];
+  const nW = R.filter(r=>r[1]>0).length;
+  const cc = chunkAt(st.ep); const desc = code => { if(!cc) return ""; const i = cc.codes.indexOf(code); if(i<0) return ""; const ty = cc.type[i], lo = cc.loa[i]; return (ty||lo) ? ` <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif">(${esc(ty||"?")}${lo?` ${lo}m`:""})</span>` : ""; };
+  hd.innerHTML = `<span class="mono"><b>${esc(TL.a)}</b>${desc(TL.a)} <b>↔ ${esc(TL.b)}</b>${desc(TL.b)}</span><span>${fmtHM(t0)} → ${fmtHM(t1)} <b>${durText(t1-t0)}</b></span><span>실제 최근접 <b class="mono">${TL.rmin==null?"–":TL.rmin.toFixed(2)} nm</b> @ ${TL.tmin?fmtHM(TL.tmin).slice(6):"–"}</span><span>사건 <b>${events.size}</b></span><span>경보 프레임 <b>${nW}</b></span><span>${flagTags(fl)}</span>${reasons.length ? `<span class="tag mask">마스크: ${esc(reasons.map(maskName).join(", "))}</span>` : ""}<button class="btn close" id="tlclose">닫기</button>`;
+  document.getElementById("tlclose").onclick = ()=>{ unfocus(); renderAll(); };
+  const rect = tlc.parentElement.getBoundingClientRect(); const dpr = window.devicePixelRatio||1; const Wt = rect.width, Ht = 176;
+  tlc.width = Math.round(Wt*dpr); tlc.height = Math.round(Ht*dpr); tctx.setTransform(dpr,0,0,dpr,0,0);
+  const L = 44, Rm = 12, span = Math.max(t1 - t0, TK); const xOf = t => L + (t - t0)/span*(Wt - L - Rm);
+  tctx.fillStyle = "#0A141C"; tctx.fillRect(0,0,Wt,Ht);
+  const band = (y0, h, colOf) => { for(let i=0;i<R.length;i++){ const col = colOf(R[i], i); if(!col) continue; const x = xOf(R[i][0]); const x2 = i+1<R.length ? xOf(R[i+1][0]) : x+2; tctx.fillStyle = col; tctx.fillRect(x, y0, Math.max(1, x2-x), h); } };
+  tctx.font = "10px IBM Plex Mono, monospace"; tctx.fillStyle = "#93A6B4";
+  tctx.fillText("라벨", 4, 14); band(6, 10, r=> r[1]>0 ? GC[r[1]] : (r[1]===0 ? "rgba(159,183,198,.15)" : (r[16]===1 ? "rgba(95,115,129,.35)" : "rgba(230,106,106,.35)")));   // 마스크: 범위 밖 회색, 규칙 제외 붉은색
+  tctx.fillText("CV", 4, 27);   band(20, 6, r=> r[9] ? GC[r[9]] : "rgba(159,183,198,.12)");
+  tctx.fillText("사건", 4, 37); band(30, 6, r=> r[6] ? (r[7] ? "#4CC38A" : "rgba(76,195,138,.45)") : null);   // 사건 구간(≤0.5nm): T* 전 연한 녹색, T* 뒤(진행 중) 녹색
+  tctx.fillText("CPA", 4, 47);  band(40, 6, r=> CPAC[r[8]]);
+  // 학습 제외(평시인데 세션 끝 15분 안) 빗금
+  band(6, 40, r=> r[15] ? "rgba(255,255,255,.10)" : null);
+  // 곡선: 거리(0~6nm), DCPA(0~2nm), TCPA(0~20분)
+  const gy0 = 52, gh = Ht - gy0 - 14; tctx.strokeStyle = "rgba(255,255,255,.06)"; tctx.beginPath(); for(const q of [0,.25,.5,.75,1]){ const y = gy0 + gh*(1-q); tctx.moveTo(L,y); tctx.lineTo(Wt-Rm,y); } tctx.stroke();
+  const line = (idx, scale, col, w, dash) => { tctx.strokeStyle = col; tctx.lineWidth = w; tctx.setLineDash(dash||[]); tctx.beginPath(); let pen = false; for(const r of R){ const v = r[idx]; if(v==null){ pen = false; continue; } const y = gy0 + gh*(1 - Math.min(1, Math.max(0, v/scale))); const x = xOf(r[0]); pen ? tctx.lineTo(x,y) : tctx.moveTo(x,y); pen = true; } tctx.stroke(); tctx.setLineDash([]); };
+  const yD = v => gy0 + gh*(1 - v/2); tctx.strokeStyle = "rgba(85,183,255,.35)"; tctx.setLineDash([2,3]); tctx.beginPath(); tctx.moveTo(L, yD(0.3)); tctx.lineTo(Wt-Rm, yD(0.3)); tctx.moveTo(L, yD(0.5)); tctx.lineTo(Wt-Rm, yD(0.5)); tctx.stroke(); tctx.setLineDash([]);
+  line(5, 6, "#93A6B4", 1);             // 거리 0~6nm
+  line(4, 20, "#E8B133", 1, [4,3]);     // TCPA 0~20분
+  line(3, 2, "#55B7FF", 1.4);           // DCPA 0~2nm
+  line(2, 20, "#F26B35", 1, [1,3]);     // τ′ 0~20분
+  tctx.fillStyle = "#93A6B4"; tctx.fillText("거리 0–6nm", L+4, gy0+10); tctx.fillStyle = "#55B7FF"; tctx.fillText("DCPA 0–2nm (점선 0.3/0.5)", L+84, gy0+10); tctx.fillStyle = "#E8B133"; tctx.fillText("TCPA 0–20분", L+250, gy0+10); tctx.fillStyle = "#F26B35"; tctx.fillText("τ′ 0–20분", L+340, gy0+10);
+  // T*(사건마다) · 실제 최근접(사후) · 현재 시각
+  for(const ts of events.values()){ const x = xOf(ts); tctx.strokeStyle = "#4CC38A"; tctx.lineWidth = 1.2; tctx.beginPath(); tctx.moveTo(x, 28); tctx.lineTo(x, 38); tctx.stroke(); }
+  if(TL.tmin){ const x = xOf(TL.tmin); tctx.fillStyle = "#E63C5B"; tctx.beginPath(); tctx.moveTo(x-5, Ht-2); tctx.lineTo(x+5, Ht-2); tctx.lineTo(x, Ht-9); tctx.closePath(); tctx.fill(); tctx.strokeStyle = "rgba(230,60,91,.6)"; tctx.setLineDash([2,3]); tctx.beginPath(); tctx.moveTo(x, 6); tctx.lineTo(x, Ht-9); tctx.stroke(); tctx.setLineDash([]); }
+  const xc = xOf(Math.max(t0, Math.min(t1, st.ep))); tctx.strokeStyle = "#D8E3EA"; tctx.lineWidth = 1.2; tctx.beginPath(); tctx.moveTo(xc, 4); tctx.lineTo(xc, Ht-2); tctx.stroke();
+  tctx.fillStyle = "#5F7381"; tctx.fillText(fmtHM(t0).slice(6), L, Ht-3); tctx.textAlign = "right"; tctx.fillText(fmtHM(t1).slice(6), Wt-Rm, Ht-3); tctx.textAlign = "start";
+  tlc.onclick = e=>{ const rc = tlc.getBoundingClientRect(); const x = e.clientX - rc.left; const t = t0 + (x - L)/(Wt - L - Rm)*span; seek(t); };
+}
+
+// ---- 밀도 띠 · 사례 항법 ---------------------------------------------------------------
+const dc = document.getElementById("dens"), dctx = dc.getContext("2d");
+function passG(it){ return it[5] < 0 || it[5] >= st.minG; }   // 마스크 구간(등급 -1)은 등급 하한을 적용하지 않음
+function caseList(){
+  if(!CASES) return [];
+  const key = `${st.cat}|${st.minG}|${st.scope}`; if(caseList.key===key) return caseList.val;
+  const ci = CASES.cats.findIndex(c=>c.key===st.cat);
+  const L = CASES.items.filter(it=> it[0]===ci && passG(it) && (!st.scope || it[4]));
+  caseList.key = key; caseList.val = L; return L;
+}
+function renderDensity(){
+  const rect = dc.parentElement.getBoundingClientRect(); const dpr = window.devicePixelRatio||1; const Wd = rect.width, Hd = 24;
+  dc.width = Math.round(Wd*dpr); dc.height = Math.round(Hd*dpr); dctx.setTransform(dpr,0,0,dpr,0,0);
+  dctx.fillStyle = "#0A141C"; dctx.fillRect(0,0,Wd,Hd);
+  if(DENS){ const rows = DENS.rows; const off = st.scope ? 3 : 0; let mx = 1; for(const r of rows) mx = Math.max(mx, r[off]+r[off+1]+r[off+2]);
+    const bw = Math.max(1, Wd/rows.length); const lg = v => Math.log1p(v)/Math.log1p(mx);
+    rows.forEach((r,i)=>{ const x = i/rows.length*Wd; let y = Hd; for(const [k,col] of [[2,GC[3]],[1,GC[2]],[0,GC[1]]]){ const v = r[off+k]; if(!v) continue; const h = lg(v)*(Hd-5); /* 로그 누적 근사 */ dctx.fillStyle = col; dctx.globalAlpha = .9; dctx.fillRect(x, y-h, bw, h); y -= h*0.35; } dctx.globalAlpha = 1; }); }
+  const L = caseList(); if(L.length){ dctx.fillStyle = "rgba(216,227,234,.55)"; for(const it of L){ const x = (it[2]-S.t0)/(S.t1-S.t0)*Wd; dctx.fillRect(x, 0, 1, 4); } }
+  const xc = (st.ep - S.t0)/(S.t1 - S.t0)*Wd; dctx.strokeStyle = "#D8E3EA"; dctx.lineWidth = 1.5; dctx.beginPath(); dctx.moveTo(xc, 0); dctx.lineTo(xc, Hd); dctx.stroke();
+}
+dc.onclick = e=>{ const rc = dc.getBoundingClientRect(); seek(S.t0 + (e.clientX - rc.left)/rc.width*(S.t1 - S.t0)); };
+function lowerBound(L, t){ let lo=0, hi=L.length; while(lo<hi){ const m=(lo+hi)>>1; if(L[m][2] < t) lo=m+1; else hi=m; } return lo; }
+function upperBound(L, t){ let lo=0, hi=L.length; while(lo<hi){ const m=(lo+hi)>>1; if(L[m][2] <= t) lo=m+1; else hi=m; } return lo; }
+function gotoCase(dir){
+  const L = caseList(); if(!L.length) return;
+  let i;
+  if(st.caseIdx>=0 && L[st.caseIdx] && L[st.caseIdx][2]===st.ep && CASES.sids[L[st.caseIdx][1]]===st.selSid) i = st.caseIdx + dir;
+  else i = dir>0 ? upperBound(L, st.ep) : lowerBound(L, st.ep) - 1;
+  i = Math.max(0, Math.min(L.length-1, i)); const it = L[i]; st.caseIdx = i;
+  const sid = CASES.sids[it[1]]; selectSid(sid);
+  seek(it[2], ()=>{ focusFit(); renderAll(); });
+}
+function updateCasePos(){
+  const el = document.getElementById("casepos"); const L = caseList();
+  if(!CASES){ el.textContent = "사례 준비 중"; return; }
+  const cur = (st.caseIdx>=0 && L[st.caseIdx] && CASES.sids[L[st.caseIdx][1]]===st.selSid) ? L[st.caseIdx] : null;
+  const i = cur ? st.caseIdx+1 : upperBound(L, st.ep);
+  const extra = cur && cur[6]!=null ? ((ST.rmin_cats||[]).includes(st.cat) ? ` · 최근접 ${cur[6]} nm` : (st.cat==="far" ? ` · DCPA 최대 ${cur[6]}` : (st.cat==="multi" ? ` · 사건 ${cur[6]}회` : (st.cat==="start" ? ` · 세션 시작 후 ${cur[6]}초` : "")))) : "";
+  el.textContent = `${i} / ${L.length}${extra}`;
+}
+function fillCats(){
+  const sel = document.getElementById("cat"); if(!ST) return;
+  const cnt = k => { if(!CASES) return ""; const ci = CASES.cats.findIndex(c=>c.key===k); const n = CASES.items.reduce((s,it)=> s + ((it[0]===ci && passG(it) && (!st.scope || it[4])) ? 1 : 0), 0); return ` (${n.toLocaleString()})`; };
+  const grp = (g, title) => `<optgroup label="${title}">` + ST.cats.filter(c=>c.group===g).map(c=>`<option value="${c.key}">${esc(c.label)}${cnt(c.key)}</option>`).join("") + `</optgroup>`;
+  sel.innerHTML = ST.cats.filter(c=>c.group==="").map(c=>`<option value="${c.key}">${esc(c.label)}${cnt(c.key)}</option>`).join("") + grp("R", "R 사건 · 제외 — 라벨이 사건으로 쓴 것과 규칙으로 마스크한 것") + grp("A", "A 자료 결함 — 사후로 봐도 조우가 아님") + grp("B", "B 정의 판단 — 진짜 조우, 언제부터 어떤 등급인가");
+  if(!ST.cats.find(x=>x.key===st.cat)) st.cat = "all";
+  sel.value = st.cat; const c = ST.cats.find(x=>x.key===st.cat); document.getElementById("catdesc").textContent = c ? c.desc : "";
+}
+
+// ---- 세션 전환 · 초기화 ------------------------------------------------------------------
+async function loadSession(name){
+  S = SES.find(s=>s.name===name) || SES[0]; st.session = S.name;
+  chunks.clear(); pending.clear(); DENS = null; CASES = null; EPI = new Map(); TL = null; st.selSid = null; st.selShip = null; st.focus = false; st.caseIdx = -1; caseList.key = null;
+  if(!(st.ep >= S.t0 && st.ep <= S.t1)) st.ep = S.t0;
+  const sl = document.getElementById("slider"); sl.max = (S.t1 - S.t0)/TK; sl.value = (st.ep - S.t0)/TK;
+  fillCats(); seek(st.ep);
+  const poll = async ()=>{ const d = await getJ(`/api/density?s=${S.name}`); const c = await getJ(`/api/cases?s=${S.name}`);
+    if(d.__wait || c.__wait){ document.getElementById("casepos").textContent = "사례 준비 중…"; setTimeout(poll, 8000); return; }
+    if(S.name!==name && SES.find(s=>s.name===name)) return;
+    DENS = d; CASES = c; caseList.key = null;
+    const ai = CASES.cats.findIndex(x=>x.key==="all"); for(const it of CASES.items){ if(it[0]!==ai) continue; const sid = CASES.sids[it[1]]; if(!EPI.has(sid)) EPI.set(sid, []); EPI.get(sid).push([it[2], it[3]]); }
+    fillCats(); renderAll();
+    const hm = location.hash.match(/case(?:=(\w+))?/);   // 검증용: #case 또는 #case=event → 그 범주의 첫 사례로 바로 이동
+    if(hm){ if(hm[1] && ST.cats.find(x=>x.key===hm[1])){ st.cat = hm[1]; document.getElementById("cat").value = st.cat; caseList.key = null; } gotoCase(1); }
+  };
+  poll().catch(e=>console.error(e));
+}
+let timer = null;
+function togglePlay(){
+  st.playing = !st.playing; document.getElementById("play").textContent = st.playing ? "❚❚ 정지" : "▶ 재생";
+  if(timer){ clearInterval(timer); timer=null; }
+  if(st.playing){ const mult = +document.getElementById("speed").value; const ms = Math.max(25, TK*1000/mult);
+    timer = setInterval(()=>{ if(st.ep >= S.t1){ togglePlay(); return; } const nx = st.ep + TK; if(frameAt(nx)){ st.ep = nx; renderAll(); } else { ensure(nx).catch(()=>{}); } }, ms); }
+}
+function step(d){ seek(st.ep + d); }
+async function init(){
+  const [ses, stat] = await Promise.all([getJ("/api/sessions"), getJ("/api/static")]);
+  SES = ses.sessions; CH = ses.chunk; ST = stat;
+  const pts = ST.zones.flatMap(z=>z.points); const m = 0.03;
+  BBOX = [Math.min(...pts.map(p=>p[0]))-m, Math.min(...pts.map(p=>p[1]))-m, Math.max(...pts.map(p=>p[0]))+m, Math.max(...pts.map(p=>p[1]))+m];
+  resize(); fit();
+  if(ST.label){ const l = ST.label; document.getElementById("labdef").innerHTML = `라벨: <b>실제 근접 사건</b> ≤${l.close_d}nm · 구간 ≤${l.close_x}nm · W ≤${l.warn_max}분 · A ≤${l.grades.alarm_min}분 · E ≤${l.grades.emergency_min}분`; document.getElementById("labdef").title = `라벨 정의 — ${l.dir}/spec.json · ${ST.cpa_rule}`; }
+  const sel = document.getElementById("ses"); sel.innerHTML = SES.map(s=>`<option value="${s.name}">${s.name} · ${s.hours}h · 사건 ${nz(s.n_events,0).toLocaleString()} · 경보 조우 ${s.n_lab_sids.toLocaleString()}</option>`).join("");
+  sel.value = st.session && SES.find(s=>s.name===st.session) ? st.session : SES[0].name; sel.onchange = e=>{ if(st.playing) togglePlay(); st.ep = 0; loadSession(e.target.value); };
+  const sp = document.getElementById("speed"); sp.innerHTML = [[1,"실시간 1×"],[6,"6× (1틱/초)"],[30,"30×"],[60,"60× (1분/초)"],[120,"120×"],[300,"300×"]].map(([v,l])=>`<option value="${v}">${l}</option>`).join(""); sp.value = "60"; sp.onchange = ()=>{ if(st.playing){ togglePlay(); togglePlay(); } };
+  document.getElementById("play").onclick = togglePlay;
+  document.getElementById("stepf").onclick = e=>step(e.shiftKey?60:TK); document.getElementById("stepb").onclick = e=>step(e.shiftKey?-60:-TK);
+  document.getElementById("slider").oninput = e=>{ seek(S.t0 + (+e.target.value)*TK); };
+  const scope = document.getElementById("scope"); scope.setAttribute("aria-pressed", st.scope); scope.onclick = e=>{ st.scope = !st.scope; e.currentTarget.setAttribute("aria-pressed", st.scope); caseList.key = null; fillCats(); renderAll(); };
+  const lm = document.getElementById("landmode"); lm.value = st.land; lm.onchange = e=>{ st.land = e.target.value; renderAll(); }; lm.title += ` — ${ST.land_rule}`;
+  document.getElementById("vec").onclick = e=>{ st.vec = !st.vec; e.currentTarget.setAttribute("aria-pressed", st.vec); draw(); };
+  document.getElementById("fit").onclick = ()=>{ if(st.focus){ focusFit(); } else fit(); draw(); };
+  const bm = document.getElementById("basemap"); bm.value = st.basemap; bm.onchange = e=>{ st.basemap = e.target.value; draw(); renderLegend(); save(); };
+  document.getElementById("cat").onchange = e=>{ st.cat = e.target.value; st.caseIdx = -1; caseList.key = null; const c = ST.cats.find(x=>x.key===st.cat); document.getElementById("catdesc").textContent = c ? c.desc : ""; renderAll(); };
+  const mg = document.getElementById("ming"); mg.value = String(st.minG); mg.onchange = e=>{ st.minG = +e.target.value; st.caseIdx = -1; caseList.key = null; fillCats(); renderAll(); };
+  document.getElementById("prev").onclick = ()=>gotoCase(-1); document.getElementById("next").onclick = ()=>gotoCase(1);
+  const of = document.getElementById("onlyflag"); of.checked = st.onlyFlag; of.onchange = e=>{ st.onlyFlag = e.target.checked; renderList(); save(); };
+  document.getElementById("unfocus").onclick = ()=>{ unfocus(); renderAll(); };
+  document.addEventListener("keydown", e=>{ if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT") return;
+    if(e.code==="Space"){ e.preventDefault(); togglePlay(); } else if(e.key==="ArrowRight"){ step(e.shiftKey?60:TK); } else if(e.key==="ArrowLeft"){ step(e.shiftKey?-60:-TK); }
+    else if(e.key==="n"){ gotoCase(1); } else if(e.key==="p"){ gotoCase(-1); } else if(e.key==="Escape" && st.focus){ unfocus(); renderAll(); } });
+  new ResizeObserver(()=>{ resize(); if(!st.focus) fit(); renderAll(); }).observe(cv.parentElement);
+  cv.addEventListener("wheel", e=>{ e.preventDefault(); const dy = e.deltaMode===1 ? e.deltaY*16 : (e.deltaMode===2 ? e.deltaY*400 : e.deltaY);
+    let k = Math.max(0.7, Math.min(1.4, Math.exp(-dy*0.0015))); const nzm = Math.max(.5, Math.min(12, st.zoom*k)); k = nzm/st.zoom; if(Math.abs(k-1) < 1e-6) return;
+    const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top; st.panX = mx - (mx-st.panX)*k; st.panY = my - (my-st.panY)*k; st.zoom = nzm; draw(); }, {passive:false});
+  let drag = null;
+  cv.addEventListener("mousedown", e=>{ drag = {x:e.clientX, y:e.clientY, px:st.panX, py:st.panY, moved:false}; });
+  window.addEventListener("mousemove", e=>{ if(drag){ const dx=e.clientX-drag.x, dy=e.clientY-drag.y; if(Math.abs(dx)+Math.abs(dy)>3) drag.moved=true; st.panX = drag.px+dx; st.panY = drag.py+dy; draw(); return; }
+    const r = cv.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top; let best=null, bd=144;
+    for(const [idx,[x,y]] of shipPos){ const d=(x-mx)**2+(y-my)**2; if(d<bd){bd=d;best=idx;} }
+    const tip = document.getElementById("tip"); if(best!==st.hover){ st.hover = best; draw(); }
+    const c = chunkAt(st.ep);
+    if(best!=null && c){ const s = shipPos.get(best); tip.style.display="block"; tip.style.left=(mx+14)+"px"; tip.style.top=(my+14)+"px"; tip.innerHTML = `<b class="mono">${esc(c.codes[best])}</b> ${esc(nz(c.type[best],""))}<br>${s[3].toFixed(1)} kt · ${s[2].toFixed(0)}°${c.loa[best]?` · ${c.loa[best]} m`:""}${s[4]?" · 보간":""}${s[5]?" · 투묘 추정":""}`; }
+    else tip.style.display="none"; });
+  window.addEventListener("mouseup", ()=>{ if(!drag) return; const wasMoved = drag.moved; drag = null; if(wasMoved) return; const c = chunkAt(st.ep); if(!c) return;
+    const code = st.hover!=null ? c.codes[st.hover] : null; st.selShip = (code!=null && code!==st.selShip) ? code : null; st.selSid = null; renderAll(); });
+  cv.addEventListener("mouseleave", ()=>{ document.getElementById("tip").style.display="none"; if(st.hover!=null){ st.hover=null; draw(); } });
+  renderLegend();
+  await loadSession(sel.value);
+}
+function renderLegend(){
+  const tileOn = st.basemap!=="none";
+  document.getElementById("legend").innerHTML = `<div><span class="dot" style="background:#9FB7C6"></span>선박 (삼각 = 이동, 원 = 정지, ⚓형 = 투묘 추정) · 벡터 = 6분 후 위치</div>`
+    + [1,2,3].map(g=>`<div><span class="sw" style="border-color:${GC[g]}"></span>${GN[g]} 라벨 쌍 (실선 = 사건 구간 ≤0.5nm, 점선 = 예고)</div>`).join("")
+    + `<div><span class="sw dot" style="border-color:#E66A6A"></span>마스크된 근접 (규칙 제외) <span class="sw dot" style="border-color:#5F7381;margin-left:8px"></span>범위 밖 근접</div>`
+    + `<div><span class="dot" style="background:#E66A6A"></span>A 결함 플래그 <span class="dot" style="background:#E8B133"></span>B 정의 플래그</div>`
+    + `<div><span class="sw" style="border-color:rgba(46,139,154,.8)"></span>VTS 관제구역 <span class="sw" style="border-color:#8C7B5E;margin-left:8px"></span>해안선(국립해양조사원)</div>`
+    + `<div><span class="sw" style="border-color:rgba(232,177,51,.8)"></span>정박지(해경 고시) <span class="sw dot" style="border-color:#C46BD8;margin-left:8px"></span>도선구역 <span class="sw dash" style="border-color:#C46BD8;margin-left:8px"></span>통항분리</div>`
+    + `<div style="color:var(--ink3)">${tileOn ? esc(TILES.styles[st.basemap].attr) : "© OpenStreetMap contributors"} · 국립해양조사원 · 해양경찰청</div>`;
+}
+init().catch(e=>{ document.getElementById("status").textContent = "초기화 실패: " + e; console.error(e); });
+</script>
+</body>
+</html>
