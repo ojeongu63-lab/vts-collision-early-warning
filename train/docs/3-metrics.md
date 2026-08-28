@@ -1,5 +1,7 @@
 # 3. 지표 설계 — 무엇으로 성능을 재는가
 
+> **⚠ 구판 안내 (2026-08-28):** 이 문서는 2026-08-21 기준의 옛 라벨(등속 투영 진입 τ, `labels_hyst`)과 그때의 모델·성적을 서술합니다. 2026-08-26 라벨이 **실제 근접 사건**(거리 ≤0.5nm 구간의 최소거리 ≤0.3nm, T* 까지의 τ′)으로 재정의되어 학습셋(`data/dataset_actual`)·모델(`models/tcn_B_actual`)·임계가 바뀌었습니다. 현재 정의는 `src/vts/label.py` 독스트링과 README, 옛/새 정의의 대조·근거·성적은 `reports/actual/label_redefinition_compare.html` 을 보세요.
+
 **이전 ←** [2. 라벨 설계](2-label.md)
 
 ---
