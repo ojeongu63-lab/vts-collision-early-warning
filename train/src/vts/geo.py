@@ -48,6 +48,61 @@ def pip(lat, lon, pts):
     return inside
 
 
+def _inbox(pts):
+    return any(BOX[0] <= la <= BOX[1] and BOX[2] <= lo <= BOX[3] for la, lo in pts)
+
+
+def _thin(pts, min_m=3.0):
+    """연속 점 사이가 min_m 미만이면 건너뜀 (화면·전송용 간략화)."""
+    out = [pts[0]]
+    for p in pts[1:]:
+        q0 = out[-1]
+        if abs(p[0] - q0[0]) * MY + abs(p[1] - q0[1]) * MX >= min_m:
+            out.append(p)
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
+KHOA_CACHE = ROOT / "data/static/khoa_busan.json"
+
+
+def load_khoa(cache: Path = KHOA_CACHE) -> dict:
+    """국립해양조사원 개방 층(부산 근해 부분: 해안선 2026 · 통항분리구역 · 선석)을 화면용 JSON 으로.
+    최초 1회 SHP 파싱(~10초) 뒤 cache 에 저장. 평가 콘솔·라벨 검토 서버가 같이 씁니다 (2026-08-28 label_review/server.py 에서 이동)."""
+    if cache.exists():
+        return json.load(open(cache, encoding="utf-8"))
+    from vts.shp import read_shp, to_latlon
+
+    def find(name):
+        m = glob.glob(str(ROOT / f"data/static/해양수산부*/**/{name}"), recursive=True)
+        return m[0] if m else None
+    out = {"coast": [], "tss": [], "berths": [], "source": "국립해양조사원 공공데이터 (data.go.kr) — 해안선 2026, 통항분리구역/선석 2025-08"}
+    f = find("2026 해안선.shp")
+    if f:
+        for r in to_latlon(read_shp(f)):
+            if r["geom"]:
+                for part in r["geom"]["parts"]:
+                    if len(part) >= 2 and _inbox(part):
+                        out["coast"].append([[round(a, 5), round(b, 5)] for a, b in _thin(part)])
+    f = find("VI_TSEZNE_A.shp")
+    if f:
+        for r in to_latlon(read_shp(f)):
+            if r["geom"]:
+                for part in r["geom"]["parts"]:
+                    if _inbox(part):
+                        out["tss"].append({"cattss": r.get("cattss"), "points": [[round(a, 5), round(b, 5)] for a, b in part]})
+    f = find("VI_BERTHS_P.shp")
+    if f:
+        for r in to_latlon(read_shp(f)):
+            if r["geom"] and _inbox(r["geom"]["parts"][0]):
+                la, lo = r["geom"]["parts"][0][0]
+                out["berths"].append([round(la, 5), round(lo, 5), r.get("objnam") or ""])
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    json.dump(out, open(cache, "w", encoding="utf-8"), ensure_ascii=False)
+    return out
+
+
 def _segs_from_lines(lines):
     segs = []
     for ln in lines:

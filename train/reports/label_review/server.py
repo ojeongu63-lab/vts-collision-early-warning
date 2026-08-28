@@ -23,7 +23,6 @@ R 사건/제외(label.py 가 사건으로 쓴 것과 규칙으로 마스크한 �
 from __future__ import annotations
 
 import argparse
-import glob
 import gzip
 import json
 import sys
@@ -43,8 +42,7 @@ ROOT = HERE.parents[1]
 CACHE = HERE / "cache"
 LABELS = ROOT / "data/labels_actual"
 sys.path.insert(0, str(ROOT / "src"))
-from vts.geo import CENTER_LAT, CENTER_LON, MX, MY, Coast  # noqa: E402   공식 해안선(다리 제외) — label.py 와 같은 판정기
-from vts.shp import read_shp, to_latlon  # noqa: E402
+from vts.geo import CENTER_LAT, CENTER_LON, MX, MY, Coast, load_khoa, pip  # noqa: E402   공식 해안선·개방 층 로더·다각형 판정 (geo 에 통합)
 
 
 def load_label_spec() -> dict:
@@ -77,7 +75,6 @@ START_SEC = 120      # 초. '세션 시작과 동시에 경보' — 경보 시�
 REL_MIN = 1.0        # m/s. pairing 의 상대속도 하한 — 이보다 느리면 상대운동 없음
 ANCH_SOG = 0.5       # kt. 정지 판정
 ANCH_COAST_M = 150   # m. 해안선에서 이보다 멀리 정지해 있으면 투묘 추정
-BOX = (34.60, 35.30, 128.70, 129.45)   # 공식 층을 자를 부산 근해 박스 (lat0, lat1, lon0, lon1)
 SESSIONS = ["session_2", "session_6", "session_9", "session_12"]
 ECM = ["NA", "SF", "OT", "CR", "HO", "AM"]
 CPA = {"A": 0, "B": 1, "C": 2}    # 접근 / 멀어짐 / 상대운동 없음
@@ -115,69 +112,6 @@ RMIN_CATS = ["event", "event_x", "r1_dup", "r2_comp", "r3_land", "r4_start", "r5
 
 def q(name: str) -> str:
     return name.replace("'", "''")
-
-
-def pip(lat, lon, pts):
-    """점들이 폴리곤 안인가 — 레이 캐스팅, 벡터화. pts = [[lat, lon], ...]"""
-    inside = np.zeros(len(lat), bool)
-    P = np.asarray(pts, float)
-    for i in range(len(P)):
-        yi, xi = P[i]; yj, xj = P[i - 1]
-        cond = (yi > lat) != (yj > lat)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            xint = (xj - xi) * (lat - yi) / (yj - yi) + xi
-        inside ^= cond & (lon < xint)
-    return inside
-
-
-def _inbox(pts):
-    return any(BOX[0] <= la <= BOX[1] and BOX[2] <= lo <= BOX[3] for la, lo in pts)
-
-
-def _thin(pts, min_m=3.0):
-    """연속 점 사이가 min_m 미만이면 건너뜀 (화면·전송용 간략화)."""
-    out = [pts[0]]
-    for p in pts[1:]:
-        q0 = out[-1]
-        if abs(p[0] - q0[0]) * MY + abs(p[1] - q0[1]) * MX >= min_m:
-            out.append(p)
-    if out[-1] != pts[-1]:
-        out.append(pts[-1])
-    return out
-
-
-def load_khoa():
-    """국립해양조사원 개방 층(부산 근해 부분)을 cache/khoa_busan.json 에 만들어 둡니다 (최초 1회, 파싱 ~10초)."""
-    p = CACHE / "khoa_busan.json"
-    if p.exists():
-        return json.load(open(p))
-    def find(name):
-        m = glob.glob(str(ROOT / f"data/static/해양수산부*/**/{name}"), recursive=True)
-        return m[0] if m else None
-    out = {"coast": [], "tss": [], "berths": [], "source": "국립해양조사원 공공데이터 (data.go.kr) — 해안선 2026, 통항분리구역/선석 2025-08"}
-    f = find("2026 해안선.shp")
-    if f:
-        for r in to_latlon(read_shp(f)):
-            if r["geom"]:
-                for part in r["geom"]["parts"]:
-                    if len(part) >= 2 and _inbox(part):
-                        out["coast"].append([[round(a, 5), round(b, 5)] for a, b in _thin(part)])
-    f = find("VI_TSEZNE_A.shp")
-    if f:
-        for r in to_latlon(read_shp(f)):
-            if r["geom"]:
-                for part in r["geom"]["parts"]:
-                    if _inbox(part):
-                        out["tss"].append({"cattss": r.get("cattss"), "points": [[round(a, 5), round(b, 5)] for a, b in part]})
-    f = find("VI_BERTHS_P.shp")
-    if f:
-        for r in to_latlon(read_shp(f)):
-            if r["geom"] and _inbox(r["geom"]["parts"][0]):
-                la, lo = r["geom"]["parts"][0][0]
-                out["berths"].append([round(la, 5), round(lo, 5), r.get("objnam") or ""])
-    CACHE.mkdir(parents=True, exist_ok=True)
-    json.dump(out, open(p, "w"), ensure_ascii=False)
-    return out
 
 
 def runs(sid_idx: np.ndarray, ep: np.ndarray, gap: int, extra_break=None) -> np.ndarray:

@@ -39,10 +39,10 @@ ROOT = HERE.parents[1]
 CACHE = HERE / "cache"
 STREAM = ROOT / "reports/stream"
 LABELS = ROOT / "data/labels_actual"
-sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "reports/label_review"))
+sys.path.insert(0, str(ROOT / "src"))
 from vts.label import is_target, load_specs  # noqa: E402
 from vts.pairing import ecm_lookup  # noqa: E402   조우유형(ECM-I) — 배치 pairing 과 같은 규칙
-from server import load_khoa, pip  # noqa: E402   라벨 검토 서버의 공식 층 로더·다각형 판정 재사용
+from vts.geo import load_khoa, pip  # noqa: E402   공식 층 로더·다각형 판정 (vts.geo)
 
 LSPEC = json.load(open(LABELS / "spec.json"))
 MASK_REASONS = list(LSPEC["mask_reasons"])
