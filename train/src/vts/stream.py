@@ -5,7 +5,8 @@
 min_fill, 관제대상 범위, 제원 필수, 무릎 임계)를 그대로 따르되, t 시점에는 t 까지 받은 것만 씁니다.
 
     ① 수신 (비동기)   메시지마다 선박 상태 갱신 — 좌표 검증, SOG 상한, COG 센티널, 위치 점프 거부
-    ② 판정 틱 (3초)   마지막 수신값을 틱 시각까지 등속 외삽 → 8nm 쌍 탐색(pair_slice) →
+    ② 판정 틱 (3초)   마지막 수신값을 틱 시각까지 등속 외삽 → 이동 중인 배(sog>1kt, 또는 최근 MOV_HOLD초 안에
+                      이동 중이었던 배 — 정지 유예) 사이 8nm 쌍 탐색(pair_slice) →
                       쌍별 10초 슬롯 이력(링버퍼, 격자 시각에 가장 가까운 틱) → 6nm 안 · 제원 있는 ·
                       관제대상 포함 · 이력이 min_fill 이상인 쌍을 모델로 추론 → 운용 임계로 등급
     ③ 출력            판정 표(parquet) + 틱별 프레임(콘솔용) + --compare 로 배치 예측과 대조
@@ -15,7 +16,9 @@ min_fill, 관제대상 범위, 제원 필수, 무릎 임계)를 그대로 따르
 관제대상이 아닌 쌍은 모델이 학습한 적이 없으므로 점수를 내지 않습니다(scope=0, 등급 없음).
 
 배치와 다른 점(의도된 것): 보간 대신 외삽, gap 은 수신 경과시간으로 근사, 세션 경계·라벨 지평
-조건 없음(6nm 안이면 판정). 이 차이가 얼마나 되는지가 --compare 의 결과입니다.
+조건 없음(6nm 안이면 판정), 정지 유예(배치는 매 격자 sog>1kt 인 배만 페어링 → 저속 표적의 sog 가 1kt
+근처에서 흔들리면 쌍이 3초마다 깜빡임. 실시간 판정은 들어올 땐 즉시, 나갈 땐 MOV_HOLD초 뒤 — 2026-08-28 결정).
+이 차이가 얼마나 되는지가 --compare 의 결과입니다.
 
 사용:
     python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창 + 콘솔 프레임
@@ -53,6 +56,7 @@ R_PAIR_M = 8.0 * NM      # 페어링 반경 (완충지대 포함)
 R_SESSION_NM = 6.0       # 감시·판정 반경
 VPOS_MAX = 40.0          # kt. preprocess 의 위치 점프 상한
 SOG_MAX = 40.0
+MOV_HOLD = 180           # 초. 정지 유예 — 마지막으로 sog>SOG_MOVING 였던 수신 후 이만큼은 계속 페어링 대상 (라벨 RUN_GAP 과 같은 값)
 COG_SENTINEL = 3600      # dCOG 0.1도 단위, 3600 = 측정불가
 COAST_MAX = INTERP_MAX   # 초. 마지막 수신 후 이만큼 지나면 화면·판정에서 제외
 ECM = ["NA", "SF", "OT", "CR", "HO", "AM"]
@@ -163,7 +167,7 @@ def run(a) -> int:
     sp = pd.read_parquet(ROOT / "data/static/ship_specs.parquet", columns=["ship_code", "loa", "beam", "ship_type"])
     LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); BEAM = dict(zip(sp.ship_code, sp.beam.astype(float))); STYPE = dict(zip(sp.ship_code, sp.ship_type))
     print(f"모델 {model.name} (피처셋 {model.args['feat_set']}, 시퀀스 {len(model.qcols)} · 정적 {len(model.scols)})  임계 {model.th.tolist()}  "
-          f"이력 하한 {min_fill:.0%}  해안선 선분 {coast.n:,}  device {dev}", flush=True)
+          f"이력 하한 {min_fill:.0%}  정지 유예 {a.mov_hold:.0f}초  해안선 선분 {coast.n:,}  device {dev}", flush=True)
     t0 = time.time()
 
     con = duckdb.connect(); con.execute("SET memory_limit='24GB'")
@@ -211,8 +215,9 @@ def run(a) -> int:
         rows.clear()
 
     # ① 수신 상태
-    ship = {}     # code -> dict(ep, lat, lon, sog, cog)
-    rej = {"jump": 0, "sog": 0, "cog": 0}
+    ship = {}     # code -> dict(ep, lat, lon, sog, cog, mov)   mov = 마지막으로 이동 중(sog>1kt · COG 유효)이었던 수신 시각
+    rej = {"jump": 0, "sog": 0, "cog": 0, "late": 0}
+    hold = float(a.mov_hold)
     ep_arr = raw.ep.to_numpy(); code_arr = raw.code.to_numpy(); lat_arr = raw.lat.to_numpy(); lon_arr = raw.lon.to_numpy()
     sog_arr = raw.sog.to_numpy(); cog_arr = raw.cog.to_numpy()
     ptr = 0
@@ -222,17 +227,23 @@ def run(a) -> int:
         while ptr < len(ep_arr) and ep_arr[ptr] <= upto:
             c, ep, la, lo, sg, cg = code_arr[ptr], int(ep_arr[ptr]), lat_arr[ptr], lon_arr[ptr], sog_arr[ptr], int(cog_arr[ptr]); ptr += 1
             s = ship.get(c)
-            if s is not None and ep > s["ep"]:
-                dt = ep - s["ep"]
-                step = np.hypot((lo - s["lon"]) * MX, (la - s["lat"]) * MY)
-                if dt < 300 and step / dt / KT > VPOS_MAX:
-                    rej["jump"] += 1; continue          # 위치 점프 — preprocess 의 frame_valid=false 에 해당
+            if s is not None:
+                if ep < s["ep"]:
+                    rej["late"] += 1; continue          # 늦게 온(순서 뒤바뀐) 메시지 — 현재 상태보다 오래되면 무시
+                if ep > s["ep"]:
+                    dt = ep - s["ep"]
+                    step = np.hypot((lo - s["lon"]) * MX, (la - s["lat"]) * MY)
+                    if dt < 300 and step / dt / KT > VPOS_MAX:
+                        rej["jump"] += 1; continue      # 위치 점프 — preprocess 의 frame_valid=false 에 해당
             if sg > SOG_MAX:
                 rej["sog"] += 1; sg = np.nan
             cogv = np.nan if cg == COG_SENTINEL else cg / 10.0
             if np.isnan(cogv):
                 rej["cog"] += 1
-            ship[c] = {"ep": ep, "lat": la, "lon": lo, "sog": sg, "cog": cogv}
+            mov = s["mov"] if s is not None else -np.inf
+            if sg > SOG_MOVING and not np.isnan(cogv):
+                mov = ep                                # 이동 중 — 정지 유예 시계 재시작
+            ship[c] = {"ep": ep, "lat": la, "lon": lo, "sog": sg, "cog": cogv, "mov": mov}
 
     # ② 판정
     pairs = {}                 # (a,b) -> Pair
@@ -267,8 +278,11 @@ def run(a) -> int:
         if record and ships_w is not None:
             ship_rows.extend(zip([t] * len(cds), cds.tolist(), lat_dr.astype(np.float32), lon_dr.astype(np.float32),
                                  cog.astype(np.float32), sog.astype(np.float32), age.astype(np.int16)))
-        # 페어링 대상: 이동 중 & COG 유효 (pairing.run_session 과 동일)
-        m = (sog > SOG_MOVING) & ~np.isnan(cog) & ~np.isnan(sog)
+        # 페어링 대상: 이동 중(sog>1kt) 이거나 최근 hold초 안에 이동 중이었던 배 & COG 유효.
+        # 배치(pairing.run_session)는 매 격자 sog>1kt 만 — 저속 표적의 sog 가 1kt 근처에서 흔들리면 쌍이 틱마다 깜빡이므로
+        # 실시간 판정은 정지 유예를 둠(들어올 땐 즉시, 나갈 땐 hold초 뒤). --mov-hold 0 이면 배치와 같은 규칙.
+        mov = np.array([s["mov"] for _, s in act], float)
+        m = ((sog > SOG_MOVING) | (t - mov <= hold)) & ~np.isnan(cog) & ~np.isnan(sog)
         pairs_out = []
         if m.sum() >= 2:
             idx_m = np.flatnonzero(m)
@@ -360,7 +374,7 @@ def run(a) -> int:
     for c, i in codes_seen.items(): codes[i] = c
     blob = {
         "session": a.session, "t0": ticks[0], "t1": ticks[-1], "tick_sec": a.tick, "n_ticks": len(ticks),
-        "mode": f"스트리밍 · {a.tick}초 틱 · 외삽·이력 온라인 · 이력 {min_fill:.0%} 부터 판정",
+        "mode": f"스트리밍 · {a.tick}초 틱 · 외삽·이력 온라인 · 이력 {min_fill:.0%} 부터 판정 · 정지 유예 {a.mov_hold:.0f}초",
         "land_rule": f"공식 해안선(다리 제외) 선분 교차, 끝점 {coast.tol:.0f}m 무시, {a.land_every * a.tick}초마다 재판정",
         "pair_row": ["a", "b", "y", "g0", "g1", "dcpa", "tcpa", "rng", "ecm_ab", "ecm_ba", "pair", "land", "scope"],
         "bbox": [pts[:, 0].min() - 0.03, pts[:, 1].min() - 0.03, pts[:, 0].max() + 0.03, pts[:, 1].max() + 0.03],
@@ -435,7 +449,7 @@ def compare(a) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--session", default="session_4")
-    ap.add_argument("--start", default=None, help="창 시작(예: '2024-02-09 05:00'). 생략하면 세션 전체")
+    ap.add_argument("--start", default=None, help="창 시작(예: '2024-02-09 05:00', 원본 시각 = KST). 생략하면 세션 전체")
     ap.add_argument("--hours", type=float, default=7.0, help="창 길이(시간). --start 를 줄 때만")
     ap.add_argument("--tick", type=int, default=3)
     ap.add_argument("--lead-min", type=int, default=15, help="창 시작 전에 미리 밀어 넣을 분(이력 확보)")
@@ -444,6 +458,7 @@ def main() -> int:
     ap.add_argument("--out-dir", default=str(ROOT / "reports/stream"))
     ap.add_argument("--tag", default="", help="출력 파일 이름 접미사")
     ap.add_argument("--land-every", type=int, default=5, help="육지 가로지름 재판정 간격(틱). 3초 틱이면 5 = 15초")
+    ap.add_argument("--mov-hold", type=float, default=MOV_HOLD, help="정지 유예(초): 마지막으로 sog>1kt 였던 수신 후 이만큼은 계속 페어링 대상. 0 = 배치와 같은 규칙(매 틱 sog>1kt)")
     ap.add_argument("--no-amp", action="store_true")
     ap.add_argument("--no-console", action="store_true", help="틱별 콘솔 프레임을 만들지 않음 (세션 전체를 돌릴 때 — 하루 300MB)")
     ap.add_argument("--ships", action="store_true", help="틱별 선박 위치(외삽 포함)를 ships_<세션>_<tick>s.parquet 에 저장 (평가 콘솔용)")

@@ -46,6 +46,9 @@
 
 원본 컬럼: `SHIP_CODE`, `szMsgSendDT`(TIMESTAMP), `dSOG`, `dCOG`, `dLat`, `dLon`
 
+`szMsgSendDT` 는 시간대 정보가 없는 값이며 **KST 로 기록**되어 있습니다(세션이 23:59:59 에 끝나고 교통량이 07~10시에 최대인 것으로 확인).
+파이프라인의 epoch(`epoch(szMsgSendDT)`)은 이 값을 UTC 로 간주해 만든 수이므로, 화면·로그에 찍을 때는 UTC 형식 그대로 쓰면 곧 KST 이고 **+9시간을 더하면 안 됩니다.**
+
 ### 세션별
 
 마지막 열은 보고 간격이 3초 배수인 비율입니다. 이 값이 §1.6 `GRID_SEC`(10초 격자)
