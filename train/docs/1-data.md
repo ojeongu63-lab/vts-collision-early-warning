@@ -7,12 +7,14 @@
 
 ## 1.1 무엇을 예측하는가
 
-두 선박의 최근 10분 항적으로 **근접상황 진입까지 남은 시간(τ)** 을 예측하고,
-평시 위에 IALA G1110 의 세 경보 등급(Warning / Alarm / Emergency)을 얹은
-4등급으로 내보냅니다.
+두 선박의 최근 10분 항적(10초 격자 60칸, 3분 이상 채워지면 판정)으로 **실제 근접
+사건(거리 0.5nm 구간의 최소거리 ≤0.3nm)의 최근접 시각까지 남은 시간 τ′** 를 예측하고,
+평시 위에 IALA G1110 의 세 경보 등급(Warning / Alarm / Emergency)을 얹은 4등급으로
+내보냅니다.
 
-라벨을 τ 로 정한 근거는 [2. 라벨 설계](2-label.md) 에 있습니다. 여기서는 그
-앞단, 즉 **원본에서 조우 쌍을 뽑아내는 과정**만 다룹니다.
+라벨 정의와 근거는 [2. 라벨 설계](2-label.md) 에 있습니다. 여기서는 그 앞단, 즉
+**원본에서 조우 쌍을 뽑아내는 과정**만 다룹니다. 실시간 판정기는 같은 원본을 3초
+틱으로 흘려 넣습니다([8. 스트리밍 판정과 콘솔](8-streaming.md)).
 
 ## 1.2 무엇을 이겨야 하는가 — CV 베이스라인
 
@@ -101,16 +103,19 @@ data/pairs/                       반경 8nm 내 선박쌍 + CPA/TCPA + 조우�
 data/sessions/                    조우 세션 (_frames / _sessions)
         │
         ▼  src/vts/label.py                       ──▶ 2. 라벨 설계
-data/labels_hyst/                 등급 + τ 라벨 + CV 베이스라인
+data/labels_actual/               실제 근접 사건 라벨 (τ′·등급·마스크) + CV 베이스라인
         │
-        ├─ src/vts/ship_specs.py  선박 제원 838척 (v1.7/v2.1 MMSI 교차보완)
-        ├─ src/vts/sv10_risk.py   SV10 §3.3.2 충돌위험도
+        ├─ src/vts/ship_specs.py  선박 제원 표 data/static/ship_specs.parquet (관제대상 범위·제원 피처)
         │
-        ▼  src/vts/dataset.py
-data/dataset_hyst/                시퀀스 memmap + spec.json
+        ▼  src/vts/dataset.py                     ──▶ 7. 입력 피처 명세
+data/dataset_actual/              시퀀스 memmap (N,60,18) + 정적 (N,12) + spec.json
         │
-        ├─ src/vts/verify.py      변환 검증 (미래 정보 누설 확인)
-        └─ src/vts/relabel.py     라벨 정의만 바꿀 때 YTAU/TAU 교체
+        └─ src/vts/verify.py      변환 검증 (정의 일치·미래 정보 누설 확인)
+
+        ▼  src/vts/tcn.py → threshold.py → evaluate.py       ──▶ 4·5·6
+models/tcn_B_actual/  preds/tcn_B_actual{,_op}/  reports/actual/
+
+data/session_N/*.parquet ─▶ src/vts/stream.py (3초 틱 실시간 판정) ─▶ reports/stream/ ─▶ 평가 콘솔   ──▶ 8
 ```
 
 ### 줄어드는 곳
@@ -436,19 +441,18 @@ TCPA는 `-(Δr · Δv) / |Δv|²` 로 구하므로 분모가 0으로 가면 값�
 | `MIN_FRAMES` | dedup | 360 | 10초 격자 기준 1시간 |
 | `K_MIN` | dataset | 10 분 | 입력 시퀀스 길이 (10초 격자 기준 60스텝) |
 | `STRIDE_SEC` | dataset | 60 초 | 기준시각 간격. 10초로 뽑으면 인접 샘플이 59/60 중복 |
-| `MIN_FILL` | dataset | 0.8 | 윈도우 내 실제 프레임 비율 하한. 미만이면 폐기 |
+| `MIN_FILL` | dataset | 0.3 | 10분 창(60칸) 안 실제 프레임 비율 하한(≈3분). 미만이면 표본 아님. 2026-08-27 0.8 → 0.3 (앞 패딩) |
 
-**정박선은 `SOG > 1kt` 로 이미 제외됩니다.** SV10 명세에 정박선 관련 명시 규정은
-없습니다.
+**정박선은 `SOG > 1kt` 로 제외됩니다.** 배치 페어링은 매 격자 sog > 1kt 인 배만 쌍으로
+만들고, 실시간 판정기는 여기에 정지 유예 180초를 둡니다([8 §8.1](8-streaming.md)).
 
 세션은 **거리 조건만으로** 묶습니다(관대 방식). 접근·이격은 프레임 컬럼으로
 남으므로 "멀어지다 다시 접근"하는 패턴이 한 세션 안에 온전히 보존됩니다.
 
-> **완충지대는 확보만 되어 있고 아직 쓰이지 않습니다.** `sessionize.py` 는
-> `WHERE rng_nm < 6.0` 을 세션 조립 **이전에** 걸고, `hist_sec` 은
-> `PARTITION BY sid` 기준이라 **6nm 진입 순간 0에서 시작**합니다
-> (`label.py:144`). 6~8nm 접근 구간 프레임은 `data/pairs` 에 남아 있지만
-> 세션에도 학습 윈도우에도 들어가지 않습니다.
+> **완충지대(6~8nm 접근 구간)는 학습셋 입력에 씁니다.** `sessionize.py` 는
+> `rng_nm < 6.0` 으로 세션을 조립하지만, `dataset.py` 가 `data/pairs` 의 6~8nm
+> 프레임(세션당 약 590초)을 시퀀스 앞에 붙여 6nm 진입 순간의 이력이 비지 않게
+> 합니다(기본 켜짐).
 >
 > 결과적으로 입력 시퀀스(k=10분)는 세션 시작 직후 10분을 통째로 버립니다.
 > 이력 조건만으로 프레임의 **29.6%** 가 탈락합니다(조건 없을 때 26,258,189행
