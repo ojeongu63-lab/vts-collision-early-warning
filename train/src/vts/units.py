@@ -26,23 +26,3 @@ NM_M = 1852.0             # 1 해리 = 1852 m (국제 해리)
 KT_MS = 0.514444          # 1 kt = 0.514444 m/s (= 1852 m / 3600 s)
 M_PER_DEG_LAT = 110540.0  # 위도 1도 ≈ 110.54 km (부산 위도대)
 M_PER_DEG_LON_EQ = 111320.0  # 적도에서 경도 1도. 실제 경도 폭은 × cos(위도)
-
-
-def ms_to_kt(v):
-    return v / KT_MS
-
-
-def kt_to_ms(v):
-    return v * KT_MS
-
-
-def m_to_nm(d):
-    return d / NM_M
-
-
-def nm_to_m(d):
-    return d * NM_M
-
-
-def sec_to_min(s):
-    return s / 60.0

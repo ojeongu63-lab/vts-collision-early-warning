@@ -1,22 +1,20 @@
 [project]
 name = "vts"
 version = "0.1.0"
-description = "Add your description here"
+description = "부산항 VTS 충돌위험 예측 — 실제 근접 사건 라벨·TCN·스트리밍 판정기·평가 콘솔"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "duckdb>=1.5.5",
-    "jupyter>=1.1.1",
     "lightgbm>=4.7.0",
     "matplotlib>=3.7.5",
     "numpy>=1.24.4",
     "openpyxl",
     "pandas>=2.0.3",
-    "polars>=1.8.2",
     "pyarrow>=25.0.0",
+    "python-pptx",
     "scipy>=1.17.1",
     "torch>=2.5.1",
-    "torchvision>=0.20.1",
 ]
 
 [project.scripts]
@@ -28,7 +26,6 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 torch = { index = "pytorch" }
-torchvision = { index = "pytorch" }
 
 [[tool.uv.index]]
 name = "pytorch"
