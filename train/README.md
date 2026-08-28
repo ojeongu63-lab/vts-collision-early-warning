@@ -65,8 +65,6 @@ Warning 오경보에서 3~4%p 높았습니다(`reports/actual/evaluate_B_actual_
 > 기준입니다.** 지금 파이프라인은 위의 실제 근접 사건 라벨이고, SV10 위험도(피처셋 C)는
 > 운용에서 뺐습니다. docs 서술 갱신은 남은 작업입니다.
 
-- 압축 진행 보고: [brief/report.md](brief/report.md)
-- 발표 자료(PPTX) 빌드: [deck/](deck/) — `docs/1-data.md` ~ `docs/6-results.md` 를 입력으로 씁니다
 
 ---
 
