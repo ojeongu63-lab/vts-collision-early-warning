@@ -44,7 +44,7 @@ A 보다 누락이 3.8%p 낮은데(16.6 vs 20.4) macroF1(E제외)은 0.5391 vs
 사용법
     python -m vts.evaluate --pred preds/tcn_B_actual_op \
         --sessions session_4 session_7 session_11 session_15
-    python -m vts.evaluate --pred preds/lgbm --sessions session_4 session_7
+    python -m vts.evaluate --pred preds/lgbm_B_actual_op --sessions session_4 session_7 session_11 session_15
 """
 
 from __future__ import annotations

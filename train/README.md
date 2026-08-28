@@ -61,9 +61,8 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 **전 과정의 근거·성적·재현 방법은 [docs/](docs/README.md) 에 정리되어 있습니다.**
 
-> **docs/ 는 아직 옛 라벨("등속 투영 진입": DCPA≤0.3 & TCPA≤15 로 진입 판정, 지평 3/5/10/15)
-> 기준입니다.** 지금 파이프라인은 위의 실제 근접 사건 라벨이고, SV10 위험도(피처셋 C)는
-> 운용에서 뺐습니다. docs 서술 갱신은 남은 작업입니다.
+> docs/ 는 2026-08-28 현행 파이프라인(실제 근접 사건 라벨 · `tcn_B_actual` · 무릎 임계 · 스트리밍 판정·콘솔) 기준으로 갱신되어 있습니다.
+> LightGBM 베이스라인(`lgbm_B_actual`)과의 비교는 `reports/lgbm_vs_tcn_actual/`, 옛 라벨과의 대조는 `reports/actual/label_redefinition_compare.html`.
 
 
 ---
