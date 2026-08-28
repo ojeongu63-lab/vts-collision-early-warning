@@ -49,11 +49,11 @@ T\* = 최소 거리 시각, τ' = T\* 까지 남은 시간. 등급은 τ' 하나
 
 라벨 자체의 예고 상한은 중앙 11.5분·≥10분 53% (사건 세션이 T\* 15분 안에 시작하는 경우가
 42% 라서). 10분 이력을 요구하던 이전 학습셋의 모델은 같은 평가셋에서 누락 17.6%, 같은
-Warning 오경보에서 3~4%p 높았습니다(`reports/actual/evaluate_B_actual_base_on_f30_op_knee.txt`).
+Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-08-28 정리로 삭제, 결론은 reports/actual/README.md).
 
 등급별 손실 가중(`--class-weight`)은 같은 곡선의 다른 운용점을 낼 뿐 순위를 바꾸지 않아 쓰지
 않습니다. 운용점을 옮기려면 모델이 아니라 임계(Warning 오경보 허용치)를 정하십시오. 전문은
-`reports/actual/evaluate_B_actual_f30_op_knee.txt`.
+`reports/actual/evaluate_tcn_B_actual_op_knee.txt`.
 
 ---
 
