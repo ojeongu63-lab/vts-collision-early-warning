@@ -1,0 +1,242 @@
+<title>라벨 재정의 대조표</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#F4F7F9; --surface:#FFFFFF; --ink:#17242C; --ink2:#4E5F6A; --ink3:#7E8E98; --rule:#D5DEE4;
+  --accent:#1C6E7D; --accent-soft:#E3F0F3; --old:#6B7A85; --old-soft:#EEF1F3;
+  --w:#C9931E; --a:#D9582A; --e:#D12E4C; --w-soft:#FBF1D9; --a-soft:#FCE6DC; --e-soft:#FBDDE3;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:'IBM Plex Sans KR','Noto Sans KR','Apple SD Gothic Neo',system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F171D; --surface:#16222B; --ink:#DCE6EC; --ink2:#A9B9C4; --ink3:#7E8E98; --rule:#2A3841;
+    --accent:#5FB8C8; --accent-soft:#16333A; --old:#93A6B4; --old-soft:#1E2A32;
+    --w:#E8B133; --a:#F26B35; --e:#E63C5B; --w-soft:#3A2F12; --a-soft:#3D2114; --e-soft:#3E1520;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F171D; --surface:#16222B; --ink:#DCE6EC; --ink2:#A9B9C4; --ink3:#7E8E98; --rule:#2A3841;
+  --accent:#5FB8C8; --accent-soft:#16333A; --old:#93A6B4; --old-soft:#1E2A32;
+  --w:#E8B133; --a:#F26B35; --e:#E63C5B; --w-soft:#3A2F12; --a-soft:#3D2114; --e-soft:#3E1520;
+}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.65;margin:0}
+.page{max-width:900px;margin:0 auto;padding:40px 24px 80px}
+header{border-bottom:1px solid var(--rule);padding-bottom:22px;margin-bottom:30px}
+.eyebrow{font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:8px}
+h1{font-size:30px;font-weight:600;line-height:1.25;margin:0 0 12px;text-wrap:balance}
+.lede{font-size:16.5px;color:var(--ink2);max-width:66ch;margin:0}
+h2{font-size:20px;font-weight:600;margin:44px 0 12px;padding-top:6px;text-wrap:balance}
+h3{font-size:15.5px;font-weight:600;margin:24px 0 8px}
+p{max-width:70ch;margin:0 0 12px}
+small,.muted{color:var(--ink3)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+code{font-family:var(--mono);font-size:.92em;background:var(--old-soft);padding:1px 5px;border-radius:3px}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;letter-spacing:.04em;padding:1px 7px;border-radius:3px;vertical-align:middle}
+.tag.old{background:var(--old-soft);color:var(--old)}
+.tag.new{background:var(--accent-soft);color:var(--accent)}
+.grade{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:3px;font-weight:500}
+.grade.w{background:var(--w-soft);color:var(--w)} .grade.a{background:var(--a-soft);color:var(--a)} .grade.e{background:var(--e-soft);color:var(--e)}
+.tablewrap{overflow-x:auto;margin:14px 0 8px;border:1px solid var(--rule);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;vertical-align:top;border-bottom:1px solid var(--rule);text-align:left}
+th{font-weight:600;font-size:13px;color:var(--ink2);background:var(--bg)}
+tr:last-child td{border-bottom:none}
+td.k{width:15%;font-weight:600;color:var(--ink2);white-space:nowrap}
+td.old{width:40%;color:var(--ink2)} td.new{width:45%}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.ev{display:grid;grid-template-columns:44px 1fr;gap:14px;padding:18px 0;border-top:1px solid var(--rule)}
+.ev:last-of-type{border-bottom:1px solid var(--rule)}
+.ev .n{font-family:var(--mono);font-size:22px;color:var(--accent);line-height:1.1}
+.ev h3{margin:0 0 6px}
+.ev .src{font-family:var(--mono);font-size:11.5px;color:var(--ink3);margin-top:6px}
+.strip{display:flex;gap:2px;margin:8px 0 4px;font-family:var(--mono);font-size:11px}
+.strip div{padding:6px 8px;border-radius:3px;white-space:nowrap;color:var(--ink2);background:var(--old-soft);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.strip .w{background:var(--w-soft);color:var(--w)} .strip .a{background:var(--a-soft);color:var(--a)} .strip .e{background:var(--e-soft);color:var(--e)}
+.strip .mark{flex:0 0 auto;background:var(--ink);color:var(--bg);font-weight:500}
+.stripwrap{overflow-x:auto}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:720px){.two{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:6px;padding:14px 16px}
+.card h3{margin-top:0}
+ul{padding-left:20px;margin:6px 0 12px} li{margin:4px 0;max-width:70ch}
+.callout{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 16px;border-radius:0 6px 6px 0;margin:16px 0}
+.callout p{margin:0}
+.src-list li{font-family:var(--mono);font-size:12.5px}
+</style>
+
+<div class="page">
+<header>
+  <div class="eyebrow">부산항 VTS 충돌위험 예측 · 라벨 설계 · 2026-08-28</div>
+  <h1>라벨 재정의 대조표 — 등속 투영 진입에서 실제 근접 사건으로</h1>
+  <p class="lede">정답의 축(남은 시간 τ)과 IALA G1110 의 3등급, 15분/5분 경계는 그대로입니다. 바뀐 것은 <b>"사건을 무엇으로 볼 것인가"</b> 하나입니다 — 옛 라벨은 <i>등속 투영으로 계산한 진입</i>까지 남은 시간을, 새 라벨은 <i>실제로 0.3 nm 안까지 들어온 사건의 최근접 시각</i>까지 남은 시간을 정답으로 삼습니다.</p>
+</header>
+
+<h2>1. 한 장 요약</h2>
+<div class="two">
+  <div class="card">
+    <h3><span class="tag old">옛 라벨</span> 투영 진입까지의 τ <small>(<code>data/labels_hyst</code>, 2026-08-25까지)</small></h3>
+    <p>등속 투영으로 DCPA ≤ 0.3 nm 이고 0 &lt; TCPA ≤ 15분이 되는 순간을 "진입"으로 보고, 그때까지 남은 시간 τ로 등급을 매김. 진입 상태는 DCPA &gt; 0.5 또는 TCPA &gt; 20분이 될 때까지 래치(히스테리시스)로 유지.</p>
+    <div class="stripwrap"><div class="strip"><div>평시</div><div class="w">W 5&lt;τ≤15</div><div class="a">A 0&lt;τ≤5</div><div class="mark">진입</div><div class="a">A 진입 중</div><div class="e">E TCPA≤5</div><div>래치 해제 → 평시</div></div></div>
+  </div>
+  <div class="card">
+    <h3><span class="tag new">새 라벨</span> 실제 근접 사건까지의 τ′ <small>(<code>data/labels_actual</code>, 2026-08-26 확정)</small></h3>
+    <p>두 배의 실제 거리가 0.5 nm 안에 연속으로 머문 구간에서 최소거리가 0.3 nm 이하이면 "사건". 최소거리 시각 T* 까지 남은 시간 τ′로 등급을 매김. 투영값(DCPA/TCPA)은 입력 피처와 기준선으로만.</p>
+    <div class="stripwrap"><div class="strip"><div>평시</div><div class="w">W 5&lt;τ′≤15</div><div class="a">A 0&lt;τ′≤5</div><div class="e">E τ′≤2 · 거리≤0.3</div><div class="mark">T*</div><div class="a">A 0.5nm 안 ≤5분</div><div>나가면 평시</div></div></div>
+  </div>
+</div>
+<div class="callout"><p><b>왜 바꿨나.</b> 옛 "진입"의 41~51%는 실제로 0.5 nm 안까지 오지 않았고(정답이 일어나지 않은 일을 가리킴), 옛 Warning 프레임의 91%는 현재 기하로는 위험이 아니어서 라벨이 미래 기동에 의존했습니다. 그 결과 모델 쪽 개선 실험이 전부 ~1%p 에서 막혔습니다. 새 라벨은 실제로 일어난 근접만 정답으로 삼고, 예고 프레임의 68~73%가 기하적으로 예견 가능한 쪽으로 옮겨졌습니다.</p></div>
+
+<h2>2. 항목별 대조</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>항목</th><th><span class="tag old">옛</span> 투영 진입 τ 라벨</th><th><span class="tag new">새</span> 실제 근접 사건 라벨</th></tr></thead>
+<tbody>
+<tr><td class="k">사건(정답의 대상)</td><td class="old">투영 진입: <code>DCPA ≤ 0.3 nm</code> &amp; <code>0 &lt; TCPA ≤ 15분</code> &amp; <code>tcpa_valid</code>(상대속도 ≥ 1 m/s) 가 켜지는 순간</td><td class="new">실제 근접: 거리 <code>≤ 0.5 nm</code> 연속 구간(결측 공백 ≤ 180초는 이어 붙임)에서 최소거리 <code>≤ 0.3 nm</code></td></tr>
+<tr><td class="k">기준 시각</td><td class="old">다음 진입 시각 (미래 최초 진입 − 현재 = τ). 진입 중이면 τ = 0</td><td class="new">T* = 최소거리 시각. τ′ = T* − 현재</td></tr>
+<tr><td class="k">등급</td><td class="old"><span class="grade w">W</span> 5 &lt; τ ≤ 15분 · <span class="grade a">A</span> 0 &lt; τ ≤ 5분 또는 진입 중 &amp; TCPA &gt; 5 · <span class="grade e">E</span> 진입 중 &amp; TCPA ≤ 5분 · 15초 반폭 평활</td><td class="new"><span class="grade w">W</span> 5 &lt; τ′ ≤ 15분 · <span class="grade a">A</span> 0 &lt; τ′ ≤ 5분, 그리고 T* 뒤 0.5 nm 안에 머무는 동안(≤ 5분) · <span class="grade e">E</span> τ′ ≤ 2분 또는 거리 ≤ 0.3 nm · 평활 없음</td></tr>
+<tr><td class="k">통과 뒤</td><td class="old">래치가 풀릴 때(DCPA &gt; 0.5 | TCPA &gt; 20)까지 A/E 유지</td><td class="new">0.5 nm 안에 있는 동안만 A(최대 5분), 나가면 평시(τ′ 없음)</td></tr>
+<tr><td class="k">쓰는 양</td><td class="old">DCPA · TCPA (등속 투영값)</td><td class="new">실제 거리 · 시각만. DCPA/TCPA 는 입력 피처와 CV 기준선으로만</td></tr>
+<tr><td class="k">범위</td><td class="old">제원이 있는 모든 쌍 (어선끼리 포함)</td><td class="new">관제대상선박(선박교통관제법 §13 근사) 한 척 이상: GT ≥ 300 / GT 미상이면 길이 ≥ 48 m / 여객·예선·도선·급수·통선·유조·유류·화학·가스·석유. 그 밖은 마스크 <code>scope</code></td></tr>
+<tr><td class="k">제외 규칙</td><td class="old">없음 (제원 결측 선박만 제외)</td><td class="new">사건 단위 R1 중복 트랙 · R2 동행 · R3 공식 해안선 교차(프레임 + T*) · R4 이미 붙어서 시작 · R5c 접현 → 해당 프레임 <code>y = −1</code> 마스크. <b>평시가 아니라 표본에서 빠짐.</b> R5 예선류 일반은 유지</td></tr>
+<tr><td class="k">거리 임계</td><td class="old">0.2 / 0.3 / 0.5 nm 관례값 (유일한 비실측 임계로 문서에 명시)</td><td class="new">0.3 nm 하나, 크기 무관 — 통과거리 5분위가 길이합 250 m 까지 0.16~0.28 nm 로 크기와 무관함을 확인</td></tr>
+<tr><td class="k">깜빡임 대책</td><td class="old">히스테리시스 래치 + E/A 경계를 TCPA 로 + 15초 평활</td><td class="new">사건이 실제 거리 구간으로 정의되므로 래치 불필요. 공백 180초 이어붙임만</td></tr>
+<tr><td class="k">CV 기준선</td><td class="old">투영 진입에 같은 래치를 준 <code>cv_tau / cv_ytau</code></td><td class="new">등속 외삽으로 15분 안에 거리 ≤ 0.3 nm 에 닿으면 <code>cv_tau = TCPA</code></td></tr>
+<tr><td class="k">재현성</td><td class="old">SQL 창 함수(RANGE)로 생성, 저장 열만으로 재계산 불가</td><td class="new">저장 열(<code>tau_min · rng_nm · event_id · t_star · mask_reason</code>)만으로 등급 재계산. <code>verify.py [E2]</code> 가 독립 구현으로 대조(8세션 통과)</td></tr>
+<tr><td class="k">출력</td><td class="old">41열 (<code>y_h3/5/10/15</code>, <code>y_tau</code>, <code>cv_*</code> …) → <code>data/labels_hyst</code></td><td class="new"><code>scope, event_id, t_star, tau_min, y_tau, mask_reason, cv_tau, cv_ytau, hist_sec, future_sec</code> + <code>spec.json</code> → <code>data/labels_actual</code></td></tr>
+<tr><td class="k">코드</td><td class="old"><code>label.py --hysteresis</code> (커밋 3b9e146) + <code>relabel.py</code> + <code>sv10_risk.py</code></td><td class="new"><code>label.py</code> 실제 근접 사건 전용 (커밋 0df97a1, 옛 코드 삭제). 그 뒤 dataset → verify → tcn 까지 새 라벨로 전환</td></tr>
+</tbody></table></div>
+
+<h2>3. 바꾼 근거</h2>
+
+<div class="ev"><div class="n">1</div><div>
+<h3>옛 "진입"의 절반은 실제로 가까워지지 않았다</h3>
+<p>학습 4세션에서 투영 진입(DCPA ≤ 0.3 &amp; TCPA ≤ 15)의 <b class="num">41~51%</b>가 이후 0.5 nm 안에 들어오지 않았습니다. 진입 순간의 거리 중앙값 <span class="num">1.7 nm</span>, TCPA <span class="num">11분</span> — 아직 멀리 있을 때 "진입"이 켜지고, 그 뒤 기동으로 멀어지는 조우가 정답에 절반 섞여 있었습니다. 반대 방향으로도 어긋났습니다: 옛 문서 자체가 "실제로 0.3 nm 안까지 온 조우 <span class="num">150,733</span>건 중 진입으로 잡힌 것은 <span class="num">75,788</span>건(절반)"이라고 기록합니다.</p>
+<div class="src">src/vts/label.py 독스트링(2026-08-26 실측) · docs/2-label.md §2.3 "진입 빈도"</div></div></div>
+
+<div class="ev"><div class="n">2</div><div>
+<h3>옛 예고 프레임은 미래 기동에 의존했다</h3>
+<p>평가 4세션 Warning <span class="num">30,378</span> 프레임의 <b class="num">91%</b>가 현재 DCPA &gt; 0.3 nm, 즉 지금 기하로는 위험이 아닌데 "15분 안에 진입한다"는 라벨이 붙어 있었습니다. 등속이면 DCPA 는 변하지 않으므로 이 라벨은 "앞으로 누군가 변침·변속한다(또는 투영 잡음)"는 뜻입니다. 모델 누락은 현재 DCPA 와 함께 단조 증가했고(≤0.5: <span class="num">13%</span> → 2~3 nm: <span class="num">68%</span> → &gt;3 nm: <span class="num">88%</span>), 놓친 프레임의 <b class="num">92.7%</b>가 DCPA &gt; 0.5 였습니다. 이는 옛 설계가 의도한 결과이기도 합니다 — "TCPA 만으로 정의하면 CV 가 82% 를 맞혀 예측 문제가 성립하지 않으니 DCPA 조건을 넣어 32% 로 떨어뜨렸다". CV 가 못 풀게 만든 라벨이 곧 기동을 예측해야 맞는 라벨이었습니다.</p>
+<div class="src">reports/bc_buffer_on/label_predictability.md (2026-08-25) · docs/2-label.md §2.3 ④</div></div></div>
+
+<div class="ev"><div class="n">3</div><div>
+<h3>옛 라벨의 실제 예고 시간은 15분이 아니라 5분이었다</h3>
+<p>진입 사건 <span class="num">4,641</span>건의 실제 선행 중앙값은 <b class="num">5.2분</b>(≥5분 51%). 재진입이 사건의 <span class="num">37~58%</span>이고 세션 절단이 겹친 탓입니다. Warning 프레임의 <span class="num">34%</span>는 접근 중조차 아니었습니다(상대운동 없음 39%, 이격 중 61%). 새 라벨의 사건 예고 중앙값은 8세션에서 <span class="num">8.7~14.8분</span>, ≥10분 <span class="num">45~62%</span>입니다.</p>
+<div class="src">label_predictability.md "τ 유지 + 게이트 조건" 표 · reports/actual/label_actual.log</div></div></div>
+
+<div class="ev"><div class="n">4</div><div>
+<h3>모델 쪽 실험은 전부 ~1%p 에서 막혔다</h3>
+<p>손실 가중·피처셋(B/C)·완충지대 실험의 운용 지표 차이가 모두 ~1%p 였습니다. 히스테리시스 라벨도 성능 개선이 아니었습니다 — 두 라벨이 일치하는 구간(94.3%, <span class="num">551,560</span> 표본)에서 누락 <span class="num">0.2158 → 0.2294</span>로 오히려 미세 하락, 채택 이유는 화면 깜빡임 −17% 뿐이었습니다. 정답이 기동에 달린 라벨에서는 모델을 바꿔도 풀리지 않는다는 뜻이고, 그래서 개선을 라벨 정의에서 시작했습니다.</p>
+<div class="src">docs/2-label.md 부록 A.5 · 메모리 feat-b-vs-c-under-buffer-on, false-alarm-budget-and-frontier</div></div></div>
+
+<div class="ev"><div class="n">5</div><div>
+<h3>새 라벨은 예견 가능한 쪽으로 옮겨졌고, 옛 라벨의 부분집합이다</h3>
+<p>새 예고 프레임 중 등속 외삽(CV)도 예고하는 비율이 8세션에서 <b class="num">68~73%</b>입니다(옛 Warning 프레임은 현재 진입조건 충족 0%, DCPA ≤ 0.3 인 프레임 8.8%). 즉 "지금 기하로 보이는 접근"이 정답의 주류가 되었고, 나머지 ~30%가 모델이 기동·추세로 더 맞혀야 할 몫입니다. 새 라벨의 경보 프레임은 옛 라벨 경보의 <span class="num">98~99%</span> 안에 들어갑니다 — 정답을 넓힌 게 아니라 일어나지 않은 것을 걷어낸 것입니다.</p>
+<div class="src">reports/actual/label_actual.log "예고 프레임 중 CV 도 예고" · 2026-08-26 재정의 측정</div></div></div>
+
+<div class="ev"><div class="n">6</div><div>
+<h3>규모와 비율 (8세션 실측)</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>세션</th><th>실제 근접 사건</th><th>관제대상 포함</th><th>제외 (dup·comp·land·start·along)</th><th>유효 사건</th><th>예고 중앙 / ≥10분</th><th>CV 도 예고</th></tr></thead>
+<tbody class="num">
+<tr><td>s2</td><td>3,961</td><td>1,957</td><td>7·25·55·349·4</td><td><b>1,517</b></td><td>14.5분 / 60%</td><td>70.8%</td></tr>
+<tr><td>s6</td><td>2,779</td><td>1,450</td><td>3·15·45·237·1</td><td><b>1,149</b></td><td>13.2분 / 58%</td><td>72.6%</td></tr>
+<tr><td>s9</td><td>2,675</td><td>1,225</td><td>0·18·30·209·2</td><td><b>966</b></td><td>14.3분 / 62%</td><td>72.1%</td></tr>
+<tr><td>s12</td><td>18,602</td><td>10,038</td><td>12·111·295·2,025·29</td><td><b>7,566</b></td><td>10.3분 / 51%</td><td>68.4%</td></tr>
+<tr><td>s4</td><td>950</td><td>578</td><td>0·11·11·117·0</td><td><b>439</b></td><td>14.8분 / 62%</td><td>72.0%</td></tr>
+<tr><td>s7</td><td>1,174</td><td>748</td><td>2·4·38·115·0</td><td><b>589</b></td><td>14.3분 / 60%</td><td>72.0%</td></tr>
+<tr><td>s11</td><td>663</td><td>364</td><td>2·2·13·67·2</td><td><b>278</b></td><td>10.3분 / 52%</td><td>68.5%</td></tr>
+<tr><td>s15</td><td>734</td><td>472</td><td>0·6·15·80·0</td><td><b>371</b></td><td>8.7분 / 45%</td><td>72.7%</td></tr>
+</tbody></table></div>
+<p>등급 비율(마스크 제외)은 평시 <span class="num">96.7~97.4%</span>, Warning <span class="num">1.1~1.6%</span>, Alarm <span class="num">0.7~0.9%</span>, Emergency <span class="num">0.75~0.95%</span> — 옛 라벨의 평시 <span class="num">86.9%</span> / W 3.5% / A 6.2% / E 3.4% 에 비해 경보가 1/4 수준으로 줄고 세 등급이 비슷한 크기가 되었습니다. 마스크는 프레임의 <span class="num">29~51%</span>이며 대부분 관제대상이 없는 쌍(<code>scope</code>)입니다. 옛 라벨의 진입 112k 건과 견주면 유효 사건은 약 1/10 입니다.</p>
+<div class="src">reports/actual/label_actual.log · docs/2-label.md §2.5 "실제 분포"</div></div></div>
+
+<div class="ev"><div class="n">7</div><div>
+<h3>거리 임계는 하나로, 크기 비례는 근거 없음</h3>
+<p>실제 통과거리의 5분위가 두 척 길이합 250 m 까지 <span class="num">0.16~0.28 nm</span> 로 크기와 무관했습니다. 옛 문서가 "유일한 비실측 임계"라고 밝혔던 0.2/0.3/0.5 관례값을 실측 근거가 있는 0.3 하나로 바꿨고, 대형선 0.5 는 보류했습니다(SV10 §3.3.12 식 크기 비례 임계도 같은 이유로 채택하지 않음).</p>
+<div class="src">src/vts/label.py 독스트링 · docs/2-label.md §2.7 ②, 부록 A.4</div></div></div>
+
+<div class="ev"><div class="n">8</div><div>
+<h3>R3 육지 교차는 공식 해안선으로 — 대가를 알고 채택</h3>
+<p>두 척을 잇는 직선이 국립해양조사원 해안선(방파제·부두 포함, 다리 제외)과 교차하는 프레임을 마스크하고, T* 에서 교차하면 사건을 제외합니다. OSM 층은 부산항대교·하천 구조물이 섞여 쓰지 않았습니다. 대가: 입구 조우의 예고 앞부분이 줄어 ≥10분 예고 사건 <span class="num">77 → 60%</span>(s2), 대신 CV 일치 <span class="num">65 → 71%</span>.</p>
+<div class="src">2026-08-26 오후 사용자 확정 (a) · src/vts/geo.py Coast</div></div></div>
+
+<div class="ev"><div class="n">9</div><div>
+<h3>범위는 관제대상선박으로, 근사의 오차를 측정</h3>
+<p>선박교통관제법 §13 의 관제대상(총톤수 300톤 이상, 위험물·여객·예선 등)을 제원 파일로 근사했습니다. 총톤수가 없으면 길이 48 m 로 대신하며, 제원이 보정된 671척에서 오분류 <span class="num">3.9%</span>입니다. 어선끼리의 근접은 정답에서 빠지고(마스크), 판정도 하지 않습니다.</p>
+<div class="src">src/vts/label.py TGT_* · data/static/ship_specs.parquet</div></div></div>
+
+<h2>4. 바뀌지 않은 것</h2>
+<ul>
+<li><b>정답의 축은 남은 시간.</b> G1110 §2.3 이 W/A/E 를 위험의 크기가 아니라 회피 여유로 나누므로, 시간이 흐르면 등급이 저절로 올라가는 구조는 그대로입니다.</li>
+<li><b>15분 / 5분 경계.</b> Warning 상한 15분(페어링 8 nm ÷ 25 kt = 19분 안), Alarm 경계 5분(관제 개입 소요; 근거 미확립은 옛 문서와 같음).</li>
+<li><b>재료.</b> 10초 격자의 조우 프레임(파트 1), 제원 결측 선박 제외, 세션 단위 처리.</li>
+<li><b>CV 기준선 병행.</b> 모델은 여전히 등속 외삽을 이겨야 존재 가치가 있습니다 — 다만 이제 기준선이 68~73%를 맞히는 문제 위에서 겨룹니다.</li>
+</ul>
+
+<h2>5. 대가와 남은 문제</h2>
+<ul>
+<li>프레임의 29~51%가 마스크로 표본에서 빠집니다(대부분 관제대상 없는 쌍). 그 구간에 내는 경보는 오경보로 세지 않고 별도 집계합니다.</li>
+<li>"정지 → 이동"으로 시작하는 사건(평가셋 사건의 46~48%)은 배가 움직여야 쌍이 생기므로 라벨 자체의 예고 상한이 5.8분입니다 — 조우 유형의 성질이지 모델 결함이 아닙니다.</li>
+<li>세션 끊김에 걸친 τ′ 이어붙이기(사건의 8%, 이득 ≤3분)와 정지 표적 페어링은 보류. 스트리밍 판정에는 정지 유예 180초만 넣었습니다(2026-08-28).</li>
+<li>옛 라벨의 성적(누락 15%, Alarm 오경보 2.2/h 등)과 새 라벨의 성적은 자가 달라 직접 비교하지 않습니다. 새 라벨 기준 운용점은 <code>tcn_B_actual</code> + 무릎 임계 [0.33, 1.79, 2.65]: 누락 14.8%, Alarm 오경보 1.02/h, 사건 예고 8.0분(전체 해역), 관제범위 안에서는 누락 0.6~2%.</li>
+<li><code>docs/2-label.md</code> 는 아직 옛 설계를 서술합니다(README 만 갱신됨).</li>
+</ul>
+
+<h2>6. 성능 지표 — 옛 라벨의 운용점 vs 새 라벨의 운용점</h2>
+<div class="callout"><p><b>같은 평가 세션(session_4·7·11·15, 약 278시간)이지만 시험지가 다릅니다.</b> 옛 숫자는 "투영 진입을 맞혔나", 새 숫자는 "실제 근접을 맞혔나"를 잰 것이라 같은 자로 읽으면 안 됩니다(옛 문서 §6.8 ② 가 기록한 실수). 같은 자로 비교할 수 있는 것은 <b>각 라벨 안에서 모델이 등속 외삽(CV)보다 얼마나 나은가</b>, 그리고 라벨과 무관하게 예측 시퀀스만 보고 재는 <b>경보 안정성·시간당 경보 수</b>입니다.</p></div>
+
+<h3>운용점 성적 (무릎 임계, 각 라벨의 공식 평가 파일)</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>지표</th><th><span class="tag old">옛</span> C <code>tcn_C_sv10_miss</code> [0.23, 1.79, 2.55]</th><th><span class="tag old">옛</span> B <code>tcn_B_sv10_miss</code> [0.24, 1.81, 2.45]</th><th><span class="tag new">새</span> B <code>tcn_B_actual</code> [0.33, 1.79, 2.65]</th></tr></thead>
+<tbody class="num">
+<tr><td>평가 표본 (이력 조건)</td><td>679,694 (10분 이력)</td><td>679,694</td><td>591,468 (3분 이력부터)</td></tr>
+<tr><td>누락 (라벨 경보를 평시로)</td><td>14.7%</td><td>15.0%</td><td>14.8%</td></tr>
+<tr><td>같은 라벨의 CV 누락</td><td>47.0%</td><td>47.0%</td><td>29.0%</td></tr>
+<tr><td>CV 불일치 구간 (모델의 실질 기여 영역)</td><td>9.2% (모델 정확도 38.7%)</td><td>—</td><td>3.0% (38.9%)</td></tr>
+<tr><td>A잡음 (Alarm 이상을 최소 W 로)</td><td>94.1%</td><td>94.0%</td><td>97.6%</td></tr>
+<tr><td>Alarm 오경보 / h (예산 2.5)</td><td>1.87 (CV 2.44)</td><td>2.23</td><td><b>1.02</b> (CV 1.79)</td></tr>
+<tr><td>Warning 오경보 / h</td><td>20.7</td><td>20.8</td><td>8.6</td></tr>
+<tr><td>시간당 Alarm 이상 경보 수</td><td>25.5건 (실제 사건 6,914)</td><td>26.1건</td><td><b>11.5건</b> (실제 사건 3,002)</td></tr>
+<tr><td>이벤트 정밀도</td><td>0.926</td><td>0.915</td><td>0.911</td></tr>
+<tr><td>Warning 선행률 (Alarm 전에 W 가 먼저)</td><td>0.609 (직행 39%)</td><td>0.604</td><td><b>0.754</b> (직행 25%)</td></tr>
+<tr><td>경보 안정성 (등급 전환 / 조우)</td><td>1.61회</td><td>—</td><td><b>0.67회</b></td></tr>
+<tr><td>사건 예고 시간 (첫 W 이상 → T*)</td><td>모델 3.3분 · ≥10분 24% (라벨 자체 5.2분)*</td><td>—</td><td>모델 8.0분 · ≥10분 41% (라벨 자체 11.5분 / 53%, CV 6.7분)</td></tr>
+</tbody></table></div>
+<p><small>* 옛 평가에는 사건 예고 지표가 없었습니다(T* 개념이 새 라벨에서 도입). 옛 값은 2026-08-25 예측가능성 분석에서 진입 사건 4,641건에 대해 같은 방식으로 잰 값입니다.</small></p>
+
+<h3>등급별 — 라벨이 그 등급이라고 한 프레임을 모델이 어떻게 냈나</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>등급</th><th colspan="3"><span class="tag old">옛</span> C (실제 프레임 수 · 재현율 · 평시로 낸 비율)</th><th colspan="3"><span class="tag new">새</span> B (실제 프레임 수 · 재현율 · 평시로 낸 비율)</th></tr></thead>
+<tbody class="num">
+<tr><td><span class="grade w">Warning</span></td><td>30,378</td><td>0.596</td><td>38.5%</td><td>14,922</td><td>0.680</td><td><b>30.2%</b></td></tr>
+<tr><td><span class="grade a">Alarm</span></td><td>50,168</td><td>0.488</td><td>9.1%</td><td>8,532</td><td>0.671</td><td><b>4.1%</b></td></tr>
+<tr><td><span class="grade e">Emergency</span></td><td>31,772</td><td>0.943</td><td>0.8%</td><td>9,974</td><td>0.899</td><td>0.9%</td></tr>
+</tbody></table></div>
+<p>옛 E 는 "지금 진입 상태"라는 현재 산수였고, 새 E 는 "2분 안에 최근접 또는 이미 0.3 nm 안"이라 2분의 미래를 포함합니다 — E 재현율이 0.943 → 0.899 로 보이는 것은 정의가 어려워진 쪽으로 바뀐 결과이고, 평시로 흘린 비율은 둘 다 1% 미만입니다.</p>
+
+<h3>스트리밍 판정 · 관제범위 안 (새 라벨에서만 있는 지표)</h3>
+<p>새 라벨부터는 3초 틱 스트리밍 판정을 4세션 전체에 돌려 관제범위(4개 섹터에 한 척이라도) 안만 집계합니다. 정지 유예 180초 적용 뒤(2026-08-28): 라벨 경보 프레임 누락 s4 1.95% · s7 1.54% · s11 1.73% · s15 0.60%, Alarm 오경보 0.61 · 1.31 · 2.13 · 2.01 /h, 사건 예고 중앙 8.1 · 7.2 · 6.3 · 4.7 분. 전체 해역 기준 누락 11~13% 의 대부분이 부산항 밖 해역에서 나온다는 뜻입니다. 옛 라벨에는 대응하는 값이 없습니다(session_4 2시간 리플레이만 있었음).</p>
+
+<h3>읽는 법</h3>
+<ul>
+<li><b>누락이 15% 로 같아 보이지만 뜻이 다릅니다.</b> 옛 15% 는 절반이 일어나지 않을 진입을 못 맞힌 것이고, 새 15% 는 실제 근접을 못 맞힌 것입니다. 새 라벨의 누락은 정지→이동 사건(배가 움직여야 쌍이 생김)과 부산 밖 해역에 몰려 있습니다.</li>
+<li><b>CV 와의 간격이 줄어든 것(−32 → −14 pp)은 의도된 결과입니다.</b> 새 라벨은 기하로 예견 가능한 사건이 주류라 CV 도 71% 를 맞히고, 모델은 그 위에서 14 pp 를 더 잡습니다. 옛 라벨에서 모델이 CV 를 크게 이긴 것은 CV 가 못 풀도록 만든 라벨 위에서였습니다.</li>
+<li><b>같은 자로 비교 가능한 항목은 모두 개선입니다.</b> Alarm 오경보 1.87 → 1.02/h, 시간당 경보 25.5 → 11.5건, 등급 전환 1.61 → 0.67회/조우, Warning 선행률 0.61 → 0.75, 사건 예고 3.3 → 8.0분. 화면에서 경보가 절반으로 줄고 깜빡임이 1/3 이 되었다는 뜻이며, 이 중 안정성·경보 수는 라벨과 무관하게 예측 시퀀스만으로 잰 값입니다.</li>
+<li>Alarm 오경보 예산 2.5건/h(2026-08-19 확정)는 두 라벨 모두 충족합니다.</li>
+</ul>
+
+<h2>7. 출처</h2>
+<ul class="src-list">
+<li>reports/bc_buffer_on/evaluate_{C,B}_sv10_miss_op_knee.txt — 옛 라벨 운용점 평가 (2026-08-25) · <b>삭제됨, 수치는 §6 표에 보존</b></li>
+<li>reports/actual/evaluate_tcn_B_actual_op_knee.txt — 새 라벨 운용점 평가 (2026-08-27, 현재 tcn_B_actual; 08-28 정리 전 이름 evaluate_B_actual_f30_op_knee.txt)</li>
+<li>reports/stream_console/cache/session_*/cases.json.gz summary_in — 스트리밍 관제범위 안 성적 (2026-08-28)</li>
+<li>docs/6-results.md §6.1 · §6.8 ② — 옛 성적과 "라벨이 다른 두 실험을 직접 비교한" 실수의 기록 (구판 문서)</li>
+<li>src/vts/label.py — 현재 정의·상수 (CLOSE_D 0.3, CLOSE_X 0.5, RUN_GAP 180, WARN_MAX 15, ALARM_MIN 5, E_MIN 2, HOLD_MAX 5, TGT_*, R1~R5c)</li>
+<li>data/labels_actual/spec.json — 생성에 쓴 정의 기록</li>
+<li>git 3b9e146:src/vts/label.py — 옛 정의 (TAU_DC 0.3, TAU_TC 15, T_REQ 5, EXIT_DC 0.5, EXIT_TC 20, SMOOTH_SEC 15)</li>
+<li>docs/2-label.md — 옛 설계 문서 (§2.3 진입 조건·빈도, §2.5 등급·분포, 부록 A.5 히스테리시스)</li>
+<li>reports/bc_buffer_on/label_predictability.md — 옛 라벨의 예측 가능성 분해 (2026-08-25) · <b>2026-08-28 정리로 삭제, 수치는 이 문서 §3 에 보존</b></li>
+<li>reports/actual/label_actual.log — 새 라벨 8세션 생성 로그 (사건 수·등급 비율·예고 시간·CV 일치)</li>
+<li>커밋 0df97a1 "실제 근접 사건 라벨로 전 파이프라인 전환, 옛 정의 코드 제거"</li>
+</ul>
+</div>

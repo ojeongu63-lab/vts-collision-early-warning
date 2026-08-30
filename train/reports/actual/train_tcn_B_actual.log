@@ -1,0 +1,22 @@
+device cuda   학습 2,974,282   검증 529,636
+피처셋 B  시퀀스 18/18  정적 12/12   라벨 ytau(1개 헤드)   회귀
+파라미터 300,737   batch 1024   bf16
+  ep  1  train 0.03119  valid MAE 0.06284  누락 0.29209  38s  <-선택기준
+  ep  2  train 0.01940  valid MAE 0.05269  누락 0.27044  37s  <-선택기준
+  ep  3  train 0.01715  valid MAE 0.04649  누락 0.26599  37s  <-선택기준
+  ep  4  train 0.01580  valid MAE 0.05017  누락 0.27424  37s  <-선택기준
+  ep  5  train 0.01495  valid MAE 0.05126  누락 0.26093  37s  <-선택기준
+  ep  6  train 0.01420  valid MAE 0.04833  누락 0.25876  37s  <-선택기준
+  ep  7  train 0.01362  valid MAE 0.04227  누락 0.26074  37s  <-선택기준
+  ep  8  train 0.01305  valid MAE 0.04567  누락 0.26231  37s  <-선택기준
+  ep  9  train 0.01257  valid MAE 0.04298  누락 0.26135  37s  <-선택기준
+  ep 10  train 0.01205  valid MAE 0.04643  누락 0.26370  37s  <-선택기준
+  ep 11  train 0.01154  valid MAE 0.04569  누락 0.26110  37s  <-선택기준
+  early stop (patience 5)
+
+검증 (선박쌍 분할)
+  H= tau  정확도 96.89%  CV 96.75%  macroF1 0.8013  불일치구간 39.73%  임계 [0.35 1.4  2.65]
+  session_4: 예측 저장 (197050, 1)
+  session_7: 예측 저장 (238202, 1)
+  session_11: 예측 저장 (88846, 1)
+  session_15: 예측 저장 (67370, 1)

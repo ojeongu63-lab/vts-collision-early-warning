@@ -69,16 +69,17 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 ## 실행
 
-**저장소에는 코드와 문서만 있습니다.** 원본과 산출물은 용량·원천 관리상 git 밖입니다
-(`.gitignore`). 처음 재현하려면 아래를 전달받아 같은 위치에 두십시오. 학습된 `models/` 와
-산출물까지 받았다면 앞 단계를 건너뛰고 필요한 단계부터 실행하면 됩니다.
+**저장소에는 코드·문서에 더해 운용 모델(`models/tcn_B_actual`, 2.9MB) · 정적 캐시(`data/static`) ·
+라벨/학습셋 정의 스냅샷(`spec.json`) · 실측 증빙(`reports/actual` 등)이 포함되어 있습니다.**
+그래서 **클론 + 원본 세션 parquet 하나면 스트리밍 판정(`vts.stream`)까지 바로 실행됩니다.**
+대용량 원본·산출물만 git 밖입니다 — 전 과정을 재현하려면 아래를 전달받아 같은 위치에 두십시오.
 
-| 위치 | 내용 | 쓰는 단계 |
+| 전달받을 것 | 내용 | 필요한 단계 |
 |---|---|---|
-| `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](docs/1-data.md)) | 전처리부터 전부 |
-| `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 | `ship_specs` |
-| `data/static/` | 해안선 SHP(해양수산부) 원천과 캐시(coast_segments.npz 등), 관제섹터(busan_vts_zones.json), 제원 표 | 라벨 · 스트리밍 판정 · 콘솔 |
-| `models/` `preds/` `reports/` | 학습 모델·예측·평가 로그 (위 데이터가 있으면 재학습으로 재생성 가능) | 평가 · 판정 · 콘솔 |
+| `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](docs/1-data.md)) | 전처리~학습 전부. 판정만 볼 거면 한 세션이면 됨 |
+| `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 xlsx (통합 결과는 저장소의 `data/static/ship_specs.parquet`) | `ship_specs` 재생성 때만 |
+| `data/static/해양수산부…` SHP | 해안선 등 원천 124MB (만들어 둔 캐시는 저장소에 포함) | 캐시 재생성 때만 |
+| `data/`(labels·dataset) · `preds/` · `reports/stream` 판정 표 | 라벨 1.6G · 학습셋 8.5G · 예측 · 판정 표 971M — 원본이 있으면 전부 재생성 가능 | 평가 · 임계 · 평가 콘솔 |
 
 ```bash
 # 진단 — 임계값을 다시 정할 때 근거 재산출

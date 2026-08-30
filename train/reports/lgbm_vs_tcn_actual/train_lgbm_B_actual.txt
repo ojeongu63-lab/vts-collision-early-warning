@@ -1,0 +1,56 @@
+피처 추출...
+  session_2: (754322, 89)  (5.1s)
+  session_6: (510092, 89)  (3.5s)
+  session_9: (372860, 89)  (2.6s)
+  session_12: (1866644, 89)  (12.7s)
+  session_4: (197050, 89)  (1.4s)
+  session_7: (238202, 89)  (1.6s)
+  session_11: (88846, 89)  (0.6s)
+  session_15: (67370, 89)  (0.4s)
+
+피처셋 B  라벨 ytau(tau)
+학습 (2974282, 89)  검증 (529636, 89)  피처 89/89
+라벨 분포(학습) 평시 94.35%  Warning 2.52%  Alarm 1.49%  Emergency 1.64%
+[200]	valid_0's l1: 0.0317034
+[400]	valid_0's l1: 0.0316512
+[600]	valid_0's l1: 0.0316392
+[800]	valid_0's l1: 0.0316378
+[1000]	valid_0's l1: 0.0316366
+[1200]	valid_0's l1: 0.031636
+[1400]	valid_0's l1: 0.0316339
+[1600]	valid_0's l1: 0.0316333
+[1800]	valid_0's l1: 0.0316325
+학습 완료 223.6s  트리 1798
+
+임계값 [0.1 1.2 2.4]
+검증 정확도 97.09%   CV 96.75%   macroF1 0.8251
+CV 불일치 구간 17,224건에서 32.81%
+누락(실제 경보를 평시로) 모델 20.6%   CV 31.2%   (macroF1 임계 기준, 참고값)
+
+피처 중요도 상위 20
+              feat         gain
+       rng_nm_last 3.336825e+06
+     rng_over_dcpa 2.547857e+06
+        t_to_close 1.389361e+06
+      dcpa_nm_last 1.335494e+06
+     tcpa_min_last 9.170522e+05
+   range_rate_last 8.356762e+05
+    range_rate_max 3.559543e+05
+      dcpa_nm_mean 2.612021e+05
+     rel_speed_max 2.172988e+05
+      hdg_cos_last 2.068545e+05
+range_rate_slope_r 1.865799e+05
+       dcpa_nm_max 1.848422e+05
+    range_rate_std 1.632588e+05
+       dcpa_nm_min 1.548513e+05
+       dcpa_nm_std 1.526586e+05
+    rel_speed_last 1.436749e+05
+    range_rate_min 1.425511e+05
+     rel_speed_std 1.344280e+05
+        rng_nm_min 1.315685e+05
+      gap_max_mean 1.276529e+05
+  session_4: 예측 저장 (197050,)
+  session_7: 예측 저장 (238202,)
+  session_11: 예측 저장 (88846,)
+  session_15: 예측 저장 (67370,)
+exit=0

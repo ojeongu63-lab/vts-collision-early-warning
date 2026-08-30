@@ -637,7 +637,7 @@ COG 결측 0   valid=false 0
   `data/grid` 를 정제본으로 **제자리 교체**하므로, 이미 정제된 grid에
   `--report-only` 를 다시 걸면 "중복 없음"이 나옵니다. 어떤 SHIP_CODE가 어디에
   병합됐는지는 이 JSON에만 남으며, 복원하려면 `normalize` 부터 다시 돌려야 합니다.
-  `reports/` 는 `.gitignore` 대상이므로 이력이 필요하면 별도로 보관하십시오.
+  그래서 이 JSON 은 `.gitignore` 예외로 저장소에 버전관리합니다.
   현재 기록: 15개 세션을 검사해 5개 세션(session_11~15)에서 제거 15건 발생,
   고유 SHIP_CODE 기준 6척(`ship_03` `ship_04` `ship_05` `ship_06`
   `ship_07` `ship_08`). 겹침 비율은 모두 정확히 1.0 이었습니다.

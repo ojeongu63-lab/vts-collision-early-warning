@@ -1,0 +1,71 @@
+{
+  "label_mode": "actual",
+  "event": {
+    "close_d_nm": 0.3,
+    "close_x_nm": 0.5,
+    "run_gap_sec": 180
+  },
+  "grades": {
+    "warn_max_min": 15.0,
+    "alarm_min": 5.0,
+    "emergency_min": 2.0,
+    "hold_max_min": 5.0
+  },
+  "scope": {
+    "gt_min": 300,
+    "loa_min_if_gt_unknown": 48,
+    "types": [
+      "여객",
+      "예선",
+      "도선",
+      "급수",
+      "통선",
+      "유조",
+      "유류",
+      "화학",
+      "가스",
+      "석유"
+    ]
+  },
+  "exclusions": {
+    "dup": {
+      "rmin_nm": 0.03,
+      "frac": 0.8
+    },
+    "comp": {
+      "frac_relspd_lt2kt": 0.8
+    },
+    "land": "official coastline (bridges excluded), per frame + at T*",
+    "start": {
+      "sec": 60,
+      "first_rng_nm": 0.5
+    },
+    "along": {
+      "d_nm": 0.05,
+      "min": 1.0
+    }
+  },
+  "mask_value": -1,
+  "mask_reasons": [
+    "",
+    "scope",
+    "dup",
+    "comp",
+    "land",
+    "start",
+    "along"
+  ],
+  "cv_baseline": "등속 외삽으로 15.0분 안에 거리 <= 0.3nm 도달하면 cv_tau = TCPA",
+  "columns": [
+    "scope",
+    "event_id",
+    "t_star",
+    "tau_min",
+    "y_tau",
+    "mask_reason",
+    "cv_tau",
+    "cv_ytau",
+    "hist_sec",
+    "future_sec"
+  ]
+}

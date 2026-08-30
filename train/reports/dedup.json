@@ -1,0 +1,297 @@
+[
+  {
+    "session": "session_1",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_10",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_11",
+    "dropped": [
+      "ship_03",
+      "ship_04",
+      "ship_05",
+      "ship_07"
+    ],
+    "groups": {
+      "ship_09": [
+        "ship_09",
+        "ship_04"
+      ],
+      "ship_10": [
+        "ship_10",
+        "ship_03"
+      ],
+      "ship_11": [
+        "ship_11",
+        "ship_05"
+      ],
+      "ship_12": [
+        "ship_12",
+        "ship_07"
+      ]
+    },
+    "pairs": [
+      {
+        "ca": "ship_09",
+        "cb": "ship_04",
+        "n_same": 9359,
+        "ratio": 1.0,
+        "n_a": 9359,
+        "n_b": 9359
+      },
+      {
+        "ca": "ship_10",
+        "cb": "ship_03",
+        "n_same": 9264,
+        "ratio": 1.0,
+        "n_a": 9264,
+        "n_b": 9264
+      },
+      {
+        "ca": "ship_11",
+        "cb": "ship_05",
+        "n_same": 9198,
+        "ratio": 1.0,
+        "n_a": 9198,
+        "n_b": 9198
+      },
+      {
+        "ca": "ship_12",
+        "cb": "ship_07",
+        "n_same": 2073,
+        "ratio": 1.0,
+        "n_a": 2073,
+        "n_b": 2073
+      }
+    ],
+    "sec": 0.4
+  },
+  {
+    "session": "session_12",
+    "dropped": [
+      "ship_03",
+      "ship_04",
+      "ship_05",
+      "ship_06",
+      "ship_07",
+      "ship_08"
+    ],
+    "groups": {
+      "ship_11": [
+        "ship_11",
+        "ship_05"
+      ],
+      "ship_09": [
+        "ship_09",
+        "ship_04"
+      ],
+      "ship_13": [
+        "ship_13",
+        "ship_08"
+      ],
+      "ship_10": [
+        "ship_10",
+        "ship_03"
+      ],
+      "ship_14": [
+        "ship_14",
+        "ship_06"
+      ],
+      "ship_12": [
+        "ship_12",
+        "ship_07"
+      ]
+    },
+    "pairs": [
+      {
+        "ca": "ship_11",
+        "cb": "ship_05",
+        "n_same": 264496,
+        "ratio": 1.0,
+        "n_a": 264496,
+        "n_b": 264496
+      },
+      {
+        "ca": "ship_09",
+        "cb": "ship_04",
+        "n_same": 262299,
+        "ratio": 1.0,
+        "n_a": 262299,
+        "n_b": 262299
+      },
+      {
+        "ca": "ship_13",
+        "cb": "ship_08",
+        "n_same": 251527,
+        "ratio": 1.0,
+        "n_a": 251527,
+        "n_b": 251527
+      },
+      {
+        "ca": "ship_10",
+        "cb": "ship_03",
+        "n_same": 131783,
+        "ratio": 1.0,
+        "n_a": 131783,
+        "n_b": 131783
+      },
+      {
+        "ca": "ship_14",
+        "cb": "ship_06",
+        "n_same": 115309,
+        "ratio": 1.0,
+        "n_a": 115309,
+        "n_b": 115309
+      },
+      {
+        "ca": "ship_12",
+        "cb": "ship_07",
+        "n_same": 55902,
+        "ratio": 1.0,
+        "n_a": 55902,
+        "n_b": 55902
+      }
+    ],
+    "sec": 17.4
+  },
+  {
+    "session": "session_13",
+    "dropped": [
+      "ship_03",
+      "ship_04"
+    ],
+    "groups": {
+      "ship_09": [
+        "ship_09",
+        "ship_04"
+      ],
+      "ship_10": [
+        "ship_10",
+        "ship_03"
+      ]
+    },
+    "pairs": [
+      {
+        "ca": "ship_09",
+        "cb": "ship_04",
+        "n_same": 864,
+        "ratio": 1.0,
+        "n_a": 864,
+        "n_b": 864
+      },
+      {
+        "ca": "ship_10",
+        "cb": "ship_03",
+        "n_same": 858,
+        "ratio": 1.0,
+        "n_a": 858,
+        "n_b": 858
+      }
+    ],
+    "sec": 0.1
+  },
+  {
+    "session": "session_14",
+    "dropped": [
+      "ship_07"
+    ],
+    "groups": {
+      "ship_12": [
+        "ship_12",
+        "ship_07"
+      ]
+    },
+    "pairs": [
+      {
+        "ca": "ship_12",
+        "cb": "ship_07",
+        "n_same": 497,
+        "ratio": 1.0,
+        "n_a": 497,
+        "n_b": 497
+      }
+    ],
+    "sec": 0.0
+  },
+  {
+    "session": "session_15",
+    "dropped": [
+      "ship_03",
+      "ship_05"
+    ],
+    "groups": {
+      "ship_11": [
+        "ship_11",
+        "ship_05"
+      ],
+      "ship_10": [
+        "ship_10",
+        "ship_03"
+      ]
+    },
+    "pairs": [
+      {
+        "ca": "ship_11",
+        "cb": "ship_05",
+        "n_same": 11894,
+        "ratio": 1.0,
+        "n_a": 11894,
+        "n_b": 11894
+      },
+      {
+        "ca": "ship_10",
+        "cb": "ship_03",
+        "n_same": 11447,
+        "ratio": 1.0,
+        "n_a": 11447,
+        "n_b": 11447
+      }
+    ],
+    "sec": 0.5
+  },
+  {
+    "session": "session_2",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_3",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_4",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_5",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_6",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_7",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_8",
+    "dropped": [],
+    "pairs": []
+  },
+  {
+    "session": "session_9",
+    "dropped": [],
+    "pairs": []
+  }
+]
