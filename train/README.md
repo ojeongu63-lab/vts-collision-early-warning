@@ -69,6 +69,17 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 ## 실행
 
+**저장소에는 코드와 문서만 있습니다.** 원본과 산출물은 용량·원천 관리상 git 밖입니다
+(`.gitignore`). 처음 재현하려면 아래를 전달받아 같은 위치에 두십시오. 학습된 `models/` 와
+산출물까지 받았다면 앞 단계를 건너뛰고 필요한 단계부터 실행하면 됩니다.
+
+| 위치 | 내용 | 쓰는 단계 |
+|---|---|---|
+| `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](docs/1-data.md)) | 전처리부터 전부 |
+| `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 | `ship_specs` |
+| `data/static/` | 해안선 SHP(해양수산부) 원천과 캐시(coast_segments.npz 등), 관제섹터(busan_vts_zones.json), 제원 표 | 라벨 · 스트리밍 판정 · 콘솔 |
+| `models/` `preds/` `reports/` | 학습 모델·예측·평가 로그 (위 데이터가 있으면 재학습으로 재생성 가능) | 평가 · 판정 · 콘솔 |
+
 ```bash
 # 진단 — 임계값을 다시 정할 때 근거 재산출
 python -m vts.diagnose --memory 64GB --out reports/diagnose.json
@@ -142,8 +153,6 @@ python -m vts.lgbm --feat-set B
 ```
 
 모든 임계값은 CLI 인자로 노출되어 있어 코드 수정 없이 재실험할 수 있습니다.
-`--label y`(옛 구간최대 라벨)는 `horizons` 가 있는 옛 학습셋에서만 동작하고, 새 학습셋에서는
-오류로 멈춥니다 — 대체값으로 넘어가지 않습니다.
 
 ### 단위 규약
 
@@ -175,8 +184,9 @@ python -m vts.lgbm --feat-set B
 uv sync
 ```
 
-Python >= 3.11. 주요 의존성: duckdb, polars, pandas, numpy, scipy, pyarrow,
-matplotlib, torch(cu121), jupyter.
+Python 3.11~3.12. 주요 의존성: duckdb, lightgbm, pandas, numpy, scipy, pyarrow,
+matplotlib, openpyxl, torch(`uv sync` 가 cu121 GPU 빌드를 받습니다 — `pyproject.toml` 의
+pytorch 인덱스).
 
 전처리·정규화·세션화는 **DuckDB(CPU)** 로, 페어링은 **scipy cKDTree + numpy(CPU)** 로,
 라벨은 numpy + DuckDB 로 동작합니다. 전 세션 정규화가 24코어 기준 수십 초 규모라 이 단계는
