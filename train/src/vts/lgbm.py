@@ -7,10 +7,18 @@
 분류로 하면 경보량을 조절하려 할 때마다 재학습해야 하지만,
 회귀는 임계만 바꾸면 됩니다. 경보 폭주가 최대 과제이므로 이 유연성이 중요합니다.
 
+출력은 tcn.py 와 같은 규약입니다 — 학습 세션·분할(선박쌍 해시 85/15)·타깃
+(등급 회귀)이 같고, 평가셋 원출력 `{session}_raw.npy`·검증셋 원출력
+`valid_raw.npz`·`thresholds.json` 을 같은 형식으로 남기므로 threshold.py(무릎
+규칙)·evaluate.py 를 그대로 태워 TCN 과 같은 잣대로 비교할 수 있습니다.
+
 사용법
     python -m vts.lgbm --cache                       # 피처만 추출
-    python -m vts.lgbm --feat-set B                  # 등급(τ' 기준) 회귀
+    python -m vts.lgbm --feat-set B                  # 등급(τ' 기준) 회귀 → models/preds/lgbm_B_actual
     python -m vts.lgbm --feat-set A                  # 제원 제외 ablation
+    python -m vts.threshold --pred preds/lgbm_B_actual --fit-valid --knee \
+        --save-preds preds/lgbm_B_actual_op
+    python -m vts.evaluate --pred preds/lgbm_B_actual_op
 """
 
 from __future__ import annotations
@@ -202,8 +210,8 @@ def load_split(ds: Path, cache: Path, names: list[str], a,
     평시를 출력하고 실제로도 91~92% 가 평시입니다(예측이 불필요).
     """
     ti = names_all.index("tcpa_min_last") if names_all else None
-    Xt, Yt, Xv, Yv, Cv = [], [], [], [], []
-    for n in names:
+    Xt, Yt, Xv, Yv, Cv, Iv = [], [], [], [], [], []
+    for si, n in enumerate(names):
         F = np.load(cache / f"{n}.npy")
         YC = np.load(ds / n / "YTAU.npy")    # (N,2) = [실측, 등속직진 CV]
         Y, C = YC[:, 0], YC[:, 1]
@@ -215,8 +223,11 @@ def load_split(ds: Path, cache: Path, names: list[str], a,
             tr, va = tr & appr, va & appr
         Xt.append(F[tr]); Yt.append(Y[tr])
         Xv.append(F[va]); Yv.append(Y[va]); Cv.append(C[va])
+        rows = np.flatnonzero(va)                  # (세션인덱스, 행) — tcn Enc.idx 와 같은 규약
+        Iv.append(np.stack([np.full(len(rows), si), rows], 1))
     return (np.concatenate(Xt), np.concatenate(Yt),
-            np.concatenate(Xv), np.concatenate(Yv), np.concatenate(Cv))
+            np.concatenate(Xv), np.concatenate(Yv), np.concatenate(Cv),
+            np.concatenate(Iv))
 
 
 # ---- 임계값 ----------------------------------------------------------------
@@ -258,8 +269,11 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
-    ap.add_argument("--out", default=str(ROOT / "preds" / "lgbm"))
-    ap.add_argument("--model-dir", default=str(ROOT / "models" / "lgbm"))
+    ap.add_argument("--out", default=None,
+                    help="평가셋 예측 저장. 기본 preds/lgbm_<feat-set>_actual")
+    ap.add_argument("--model-dir", default=None,
+                    help="모델·임계·검증 원출력 저장. 기본 models/lgbm_<feat-set>_actual "
+                         "(threshold.py 는 preds 디렉터리 이름으로 models/ 를 찾으므로 둘의 이름을 맞출 것)")
     ap.add_argument("--train", nargs="+", default=TRAIN)
     ap.add_argument("--eval", nargs="+", default=EVAL)
     ap.add_argument("--rounds", type=int, default=3000)
@@ -278,6 +292,11 @@ def main() -> int:
     a = ap.parse_args()
 
     ds = Path(a.dataset) if a.dataset else Path(a.data_dir) / "dataset_actual"
+    tag = f"lgbm_{a.feat_set}_actual"
+    if a.out is None:
+        a.out = str(ROOT / "preds" / tag)
+    if a.model_dir is None:
+        a.model_dir = str(ROOT / "models" / tag)
     # 피처 캐시는 학습셋별 — 다른 학습셋의 캐시를 집어 쓰지 않도록
     cache = Path(a.data_dir) / "features" / ds.name
     spec = json.loads((ds / "spec.json").read_text())
@@ -291,7 +310,7 @@ def main() -> int:
     keep = keep_cols(names, FEAT_SETS[a.feat_set])
     fn = [names[k] for k in keep]
 
-    Xt, Yt, Xv, Yv, Cv = load_split(ds, cache, a.train, a, names)
+    Xt, Yt, Xv, Yv, Cv, Iv = load_split(ds, cache, a.train, a, names)
     Xt, Xv = Xt[:, keep], Xv[:, keep]
     print(f"\n피처셋 {a.feat_set}  라벨 ytau(tau)")
     print(f"학습 {Xt.shape}  검증 {Xv.shape}  피처 {len(fn)}/{len(names)}")
@@ -318,6 +337,11 @@ def main() -> int:
     mm = Yv != Cv
     print(f"CV 불일치 구간 {mm.sum():,}건에서 "
           f"{100 * (gv[mm] == Yv[mm]).mean():.2f}%")
+    # 정확도·macroF1 은 평시가 지배해 모델 비교엔 못 씁니다(evaluate.py 독스트링).
+    # 여기 임계는 macroF1 기준이라 참고값이고, 운용 임계는 threshold.py --knee 로.
+    al = Yv >= 1
+    print(f"누락(실제 경보를 평시로) 모델 {100 * (gv[al] == 0).mean():.1f}%   "
+          f"CV {100 * (Cv[al] == 0).mean():.1f}%   (macroF1 임계 기준, 참고값)")
 
     imp = pd.DataFrame({"feat": fn, "gain": m.feature_importance("gain")})
     imp = imp.sort_values("gain", ascending=False)
@@ -325,12 +349,18 @@ def main() -> int:
     print(imp.head(20).to_string(index=False))
 
     md = Path(a.model_dir); md.mkdir(parents=True, exist_ok=True)
-    stem = "tau"
-    m.save_model(str(md / f"{stem}.txt"))
-    (md / f"{stem}_th.json").write_text(json.dumps(
-        {"feat_set": a.feat_set, "label": "ytau",
-         "thresholds": th.tolist()}, ensure_ascii=False))
-    imp.to_csv(md / f"{stem}_importance.csv", index=False)
+    m.save_model(str(md / "model.txt"))
+    # thresholds.json 은 tcn.py 와 같은 형식 — threshold.py 가 ["thresholds"][0] 을 기준 임계로 읽습니다
+    (md / "thresholds.json").write_text(json.dumps(
+        {"mode": "regression", "model": "lgbm", "feat_set": a.feat_set,
+         "label": "ytau", "target": "grade", "tau_max": None,
+         "features": fn, "best_iteration": int(m.best_iteration),
+         "thresholds": [th.tolist()]}, ensure_ascii=False))
+    imp.to_csv(md / "importance.csv", index=False)
+    # 검증셋 원출력 — threshold.py --fit-valid 가 임계를 여기서 고릅니다(평가셋 오염 방지)
+    np.savez_compressed(md / "valid_raw.npz", P=pv.astype(np.float32),
+                        Y=Yv.astype(np.int8), C=Cv.astype(np.int8),
+                        idx=Iv.astype(np.int32), sessions=np.array(a.train))
 
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     for n in a.eval:
@@ -339,14 +369,15 @@ def main() -> int:
             continue
         Fa = np.load(f)
         F = Fa[:, keep]
-        g = cut(m.predict(F, num_iteration=m.best_iteration), th)
+        pe = m.predict(F, num_iteration=m.best_iteration).astype(np.float32)
+        g = cut(pe, th)
         if a.approaching_only:
             # 통과후/CPA불가 구간은 모델을 태우지 않고 평시로 둠
             g = np.where(Fa[:, names.index("tcpa_min_last")] > 0, g, 0).astype(np.int8)
-        fp = out / f"{n}.npy"
-        P = g.astype(np.int8)                       # (N,) 등급
-        np.save(fp, P)
-        print(f"  {n}: 예측 저장 {P.shape}")
+        # tcn.py 와 같은 (N,1) 형식: 등급 + 자르기 전 원출력
+        np.save(out / f"{n}.npy", g.astype(np.int8)[:, None])
+        np.save(out / f"{n}_raw.npy", pe[:, None])
+        print(f"  {n}: 예측 저장 {g.shape}")
     return 0
 
 
