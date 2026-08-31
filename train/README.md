@@ -109,6 +109,10 @@ python -m vts.ship_specs
 # 기본 출력 data/labels_actual (spec.json 에 정의 기록)
 python -m vts.label session_2 session_6 session_9 session_12 session_4 session_7 session_11 session_15   # 8세션 ~2분
 
+# 새 세션을 원본 → 라벨까지 한 번에 (전처리~라벨 체인을 순서대로 실행 + 콘솔의 그 세션 캐시 정리)
+python -m vts.pipeline session_16
+python -m vts.pipeline session_16 --from label      # 전처리 산출물이 이미 있으면 라벨만
+
 # 학습셋 — 기본이 data/labels_actual -> data/dataset_actual, 완충지대(6~8해리) 사용, 3분 이력부터 표본(--min-fill 0.3).
 # 마스크 프레임 제외, 평시는 미래 15분 확보, 제원 미상 쌍 제외
 python -m vts.dataset                                                     # 8세션 ~11분
