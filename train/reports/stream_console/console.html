@@ -351,11 +351,13 @@ function draw(){
   }
   // 쌍 연결선: 실선 = 스트리밍 등급. 실제 라벨 켜면 라벨 점선(같은 색) · ⊗ 헛경보 · 자주색 점선 놓침 · 회색 점 마스크 구간
   for(const p of pairsToDraw){
-    const g = p[2], y = p[6]; const a = shipPos.get(p[0]), b = shipPos.get(p[1]); if(!a||!b) continue;
+    const y = p[6]; const a = shipPos.get(p[0]), b = shipPos.get(p[1]); if(!a||!b) continue;
+    const sup = st.land!=="off" && p[11]===1 && p[2]>0;   // 육지 억제 — 지도도 화면 등급(억제 후)으로 통일 (2026-08-31 사용자: 시계열·목록·집계와 어긋났음)
+    const g = sup ? 0 : p[2];
     if(g>0){ worst.set(p[0], Math.max(worst.get(p[0])||0, g)); worst.set(p[1], Math.max(worst.get(p[1])||0, g)); }
     const sel = st.selSid===c.sids[p[14]];
     if(st.truth && y>0){
-      if(g===0) line(a, b, MISS, sel?3:1.6, [5,4]);                       // 판정했는데 평시 = 놓침
+      if(g===0) line(a, b, MISS, sel?3:1.6, [5,4]);                       // 판정했는데 화면 평시(억제 포함) = 놓침
       else if(g<0) line(a, b, "rgba(216,227,234,.35)", 1, [1,4]);        // 라벨 경보인데 아직 판정 없음(이력 부족 등)
       else line(a, b, GC[y], sel?3:1.4, [5,4]);
     }
@@ -364,6 +366,8 @@ function draw(){
         if(y===0){ ctx.strokeStyle = GC[g]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(mx,my,6,0,Math.PI*2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(mx-3,my-3); ctx.lineTo(mx+3,my+3); ctx.moveTo(mx+3,my-3); ctx.lineTo(mx-3,my+3); ctx.stroke(); }
         else if(y===-1){ ctx.fillStyle = "#93A6B4"; ctx.beginPath(); ctx.arc(mx,my,3,0,Math.PI*2); ctx.fill(); } }
     }
+    else if(sup){ line(a, b, "rgba(147,166,180,.5)", sel?1.6:1, [3,5]);   // 억제 중인 쌍(선택 등) — '제외+표시'와 같은 회색 점선 + 육지 표기
+      ctx.fillStyle = "rgba(147,166,180,.8)"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.fillText("육지", (a[0]+b[0])/2+3, (a[1]+b[1])/2-3); }
     else if(sel || (st.selShip!=null && (c.codes[p[0]]===st.selShip||c.codes[p[1]]===st.selShip))){ if(!(st.truth && y>0)) line(a, b, "rgba(85,183,255,.5)", 1, [2,4]); }
   }
   // 판정 중단 쌍: 마지막 등급 색 점선(흐리게) — 정지·수신 공백·6nm 밖으로 행이 없어도 화면에서 사라지지 않게
@@ -414,14 +418,14 @@ function renderList(){
   const {c, f} = r; const sc = scoped(f);
   let rows = sc.filter(p=>p[2]>0).map(p=>({p, g:p[2], miss:false}));
   if(st.truth) rows = rows.concat(sc.filter(p=>p[2]===0 && p[6]>0).map(p=>({p, g:0, miss:true})));
-  if(st.selSid!=null && !rows.some(x=>c.sids[x.p[14]]===st.selSid)){ const fp = f.pairs.find(p=>c.sids[p[14]]===st.selSid); if(fp && fp[12]===1){ zsOf(fp, zonesOf(f)); rows.push({p:fp, g:Math.max(fp[2],0), miss:false, extra:true}); } }
+  if(st.selSid!=null && !rows.some(x=>c.sids[x.p[14]]===st.selSid)){ const fp = f.pairs.find(p=>c.sids[p[14]]===st.selSid); if(fp && fp[12]===1){ zsOf(fp, zonesOf(f)); const sup = st.land!=="off" && fp[11]===1 && fp[2]>0; rows.push({p:fp, g:sup?0:Math.max(fp[2],0), miss:false, extra:true, sup}); } }
   rows.sort((a,b)=> b.g-a.g || (a.miss!==b.miss ? (a.miss?1:-1) : 0) || (nz(a.p[9],99)-nz(b.p[9],99)));
   const cnt = [0,0,0,0]; rows.forEach(x=>{ if(!x.extra) cnt[x.g]++; });
   document.getElementById("cnt").innerHTML = [3,2,1].map(g=>`<span class="chip g${g}" title="${GN[g]}">${GN[g][0]} ${cnt[g]}</span>`).join("");
-  const mainHtml = !rows.length ? '<div class="empty">현재 경보 없음</div>' : rows.map(({p, g, miss})=>{
+  const mainHtml = !rows.length ? '<div class="empty">현재 경보 없음</div>' : rows.map(({p, g, miss, sup})=>{
     const a = c.codes[p[0]], b = c.codes[p[1]], key = c.sids[p[14]];
     const zs = (p.zs||[]).map(z=>ZONE_SHORT[z]||z).join("·") || "범위 밖";
-    const right = miss ? `τ′ ${nz(p[7],"–")}분` : (g>0 ? (p[16]!=null ? sinceText(st.ep - p[16]) : "–") : (p[2]<0 ? "판정 없음" : ""));
+    const right = miss ? `τ′ ${nz(p[7],"–")}분` : (g>0 ? (p[16]!=null ? sinceText(st.ep - p[16]) : "–") : (sup ? "억제 · 육지" : p[2]<0 ? "판정 없음" : ""));
     const chip = miss ? '<span class="chip miss" title="라벨 경보인데 화면에 경보 없음">놓</span>' : `<span class="chip g${g}">${g>0?GN[g][0]:"–"}</span>`;
     return `<button class="row" data-key="${esc(key)}" aria-selected="${st.selSid===key}">
       ${chip}<span class="ships mono">${esc(a)} ↔ ${esc(b)} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${right}</span>
