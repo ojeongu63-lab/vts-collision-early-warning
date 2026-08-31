@@ -143,8 +143,9 @@ python -m vts.stream --compare --session session_4 --tick 3 --tag _full         
 # 평가 4세션 전체 실측: 매칭 98.6~99.7%, |Δr| 중앙 0.001, 등급 일치 99.0~99.4% (reports/stream/compare_*_full.txt)
 # --mov-hold 0 이면 배치와 같은 페어링 규칙(매 틱 sog>1kt). 원본 시각 szMsgSendDT 는 KST(시간대 없음) — docs/1-data.md
 
-# 평가 콘솔 — 4세션 스트리밍 판정을 실시간 관제 화면처럼 재생(20분 조각), 라벨(사후 정답) 겹침·사례 항법·성적,
-# 실시간 모드(현재 시각까지 받은 것만 표시 + 시나리오 탭: 관제범위 안 경보 쌍의 판정 구간을 눌러 판정 변화를 봄)
+# 평가 콘솔 — 판정 표가 있는 세션을 자동 발견해 실시간 관제 화면처럼 재생(20분 조각).
+# 실시간 모드 ON = 운용 화면(그 시각까지 받은 것만 — 판정·시나리오 탭) · OFF = 사후 검토(라벨 겹침·사례·성적).
+# 라벨은 선택 — 없는 세션은 운용 화면만 제공 (새 parquet 도 판정 표만 만들면 뜸)
 python reports/stream_console/server.py            # http://127.0.0.1:8766  (캐시 reports/stream_console/cache, 시나리오 scenarios/)
 python reports/label_review/server.py              # http://127.0.0.1:8765  라벨 검토 화면
 

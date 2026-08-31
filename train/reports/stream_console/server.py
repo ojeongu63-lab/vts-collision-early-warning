@@ -44,11 +44,12 @@ from vts.label import is_target, load_specs  # noqa: E402
 from vts.pairing import ecm_lookup  # noqa: E402   조우유형(ECM-I) — 배치 pairing 과 같은 규칙
 from vts.geo import load_khoa, pip  # noqa: E402   공식 층 로더·다각형 판정 (vts.geo)
 
-LSPEC = json.load(open(LABELS / "spec.json"))
-MASK_REASONS = list(LSPEC["mask_reasons"])
+_LP = LABELS / "spec.json"   # 라벨은 사후 검토용 — 없어도 서버는 뜬다(운용 화면 전용). spec 없으면 라벨 정의 기본값
+LSPEC = json.load(open(_LP)) if _LP.exists() else None
+MASK_REASONS = list(LSPEC["mask_reasons"]) if LSPEC else ["", "scope", "dup", "comp", "land", "start", "along"]
 MASK_LABELS = {"scope": "범위 밖(관제대상 없음)", "dup": "R1 중복 트랙", "comp": "R2 동행", "land": "R3 육지 교차",
                "start": "R4 이미 붙어서 시작", "along": "R5c 접현"}
-WARN_MAX = float(LSPEC["grades"]["warn_max_min"])
+WARN_MAX = float(LSPEC["grades"]["warn_max_min"]) if LSPEC else 15.0
 TICK = 3             # 초. 스트리밍 틱
 GRID = 10            # 초. 라벨 격자
 CHUNK = 1200         # 초. 화면에 주는 조각 길이
@@ -95,6 +96,7 @@ class Data:
         self.kcg = json.load(open(kc)) if kc.exists() else {"anchorages": [], "pilot_areas": []}
         self.specs = load_specs(ROOT / "data/static/ship_specs.parquet")
         self.th = json.load(open(ROOT / "models/tcn_B_actual/thresholds_op.json"))["thresholds"]
+        self.labeled = {s: (LABELS / s).is_dir() and any((LABELS / s).glob("*.parquet")) for s in self.sessions}
         self.meta = {s: self._meta(s) for s in self.sessions}
         self.state = {s: "ready" if (CACHE / s / "cases.json.gz").exists() else "pending" for s in self.sessions}
 
@@ -193,9 +195,13 @@ class Data:
                                     max(sog) OVER (PARTITION BY code ORDER BY ep RANGE BETWEEN 180 PRECEDING AND CURRENT ROW) smax
                              FROM {self.ships(s)} WHERE ep >= {t0 - 180} AND ep < {t1}) WHERE ep >= {t0} ORDER BY ep""").df()
         self.build_runs(s, c)
+        lsrc = (f"""SELECT ship_a, ship_b, epoch(t)::BIGINT ep, y_tau, tau_min, event_id, t_star, mask_reason
+                       FROM {self.labels(s)} WHERE epoch(t) >= {t0 - GRID} AND epoch(t) < {t1 + GRID}"""
+                if self.labeled[s] else   # 라벨 없는 세션 — 빈 라벨 (운용 화면 전용)
+                """SELECT NULL::VARCHAR ship_a, NULL::VARCHAR ship_b, NULL::BIGINT ep, NULL::INTEGER y_tau,
+                       NULL::DOUBLE tau_min, NULL::INTEGER event_id, NULL::BIGINT t_star, NULL::VARCHAR mask_reason WHERE FALSE""")
         pr = c.execute(f"""
-            WITH l AS (SELECT ship_a, ship_b, epoch(t)::BIGINT ep, y_tau, tau_min, event_id, t_star, mask_reason
-                       FROM {self.labels(s)} WHERE epoch(t) >= {t0 - GRID} AND epoch(t) < {t1 + GRID}),
+            WITH l AS ({lsrc}),
                  r AS (SELECT * FROM read_parquet('{self.runs_path(s)}') WHERE t_end >= {t0} AND t_start < {t1}),
                  sh AS (SELECT code, ep, lat, lon, cog FROM {self.ships(s)} WHERE ep >= {t0} AND ep < {t1})
             SELECT p.ep, p.ship_a, p.ship_b, p.r0, p.r1, p.g0, p.g1, p.dcpa_nm, p.tcpa_min, p.rng_nm, p.land, p.scope, p.fill,
@@ -252,10 +258,14 @@ class Data:
     # ---- 쌍 시계열 ---------------------------------------------------------
     def pair(self, s, a, b):
         c = self.cur()
+        lsrc = (f"""SELECT epoch(t)::BIGINT ep, y_tau, tau_min, event_id, t_star, mask_reason FROM {self.labels(s)}
+                       WHERE ship_a = '{q(a)}' AND ship_b = '{q(b)}'"""
+                if self.labeled[s] else
+                """SELECT NULL::BIGINT ep, NULL::INTEGER y_tau, NULL::DOUBLE tau_min, NULL::INTEGER event_id,
+                       NULL::BIGINT t_star, NULL::VARCHAR mask_reason WHERE FALSE""")
         df = c.execute(f"""
             WITH p AS (SELECT * FROM {self.stream(s)} WHERE ship_a = '{q(a)}' AND ship_b = '{q(b)}'),
-                 l AS (SELECT epoch(t)::BIGINT ep, y_tau, tau_min, event_id, t_star, mask_reason FROM {self.labels(s)}
-                       WHERE ship_a = '{q(a)}' AND ship_b = '{q(b)}')
+                 l AS ({lsrc})
             SELECT p.ep, greatest(p.g0, p.g1) g, p.g0, p.g1, p.r0, p.r1, p.dcpa_nm, p.tcpa_min, p.rng_nm, p.land, p.scope, p.fill,
                    l.y_tau, l.tau_min, l.event_id, l.t_star, l.mask_reason
             FROM p LEFT JOIN l ON l.ep = (p.ep // {GRID}) * {GRID} ORDER BY p.ep""").df()
@@ -388,11 +398,22 @@ class Data:
                 np.add.at(arr, (b[sel], col0 + g[sel] - 1), 1)
         st = c.execute(f"""SELECT ep, ship_a, ship_b, greatest(g0, g1) g FROM {self.stream(s)} WHERE greatest(g0, g1) >= 1""").df()
         accum(st, 0, self.zone_at(s, c, st))
-        lb = c.execute(f"""SELECT epoch(t)::BIGINT ep, ship_a, ship_b, y_tau g FROM {self.labels(s)} WHERE y_tau >= 1""").df()
-        accum(lb, 3, self.zone_at(s, c, lb, tol=GRID))
+        n_lb = 0
+        if self.labeled[s]:
+            lb = c.execute(f"""SELECT epoch(t)::BIGINT ep, ship_a, ship_b, y_tau g FROM {self.labels(s)} WHERE y_tau >= 1""").df()
+            accum(lb, 3, self.zone_at(s, c, lb, tol=GRID)); n_lb = len(lb)
         json.dump({"bin": BIN, "t0": m["t0"], "rows": dens.tolist(), "rows_in": dens_in.tolist(),
                    "cols": ["stream_W", "stream_A", "stream_E", "label_W", "label_A", "label_E"]}, open(d / "density.json", "w"))
-        log(f"[{s}] 밀도: 스트리밍 경보 틱 {len(st):,} (범위 안 {int(dens_in[:, :3].sum()):,}) · 라벨 경보 프레임 {len(lb):,} (범위 안 {int(dens_in[:, 3:].sum()):,})  {time.time() - t0:.0f}s")
+        log(f"[{s}] 밀도: 스트리밍 경보 틱 {len(st):,} (범위 안 {int(dens_in[:, :3].sum()):,}) · 라벨 경보 프레임 {n_lb:,} (범위 안 {int(dens_in[:, 3:].sum()):,})  {time.time() - t0:.0f}s")
+        if not self.labeled[s]:   # 라벨 없는 세션 — 사례·성적(사후 검토) 생략, 운용 화면 전용. 라벨을 만들면(vts.label) 이 세션 캐시 삭제 후 재기동으로 켜짐
+            out = {"labeled": False, "cats": [{"key": k, "group": g_, "label": l, "desc": ds, "n": 0, "n_in": 0} for k, g_, l, ds in CATS],
+                   "sids": [], "items": [], "item_row": ["cat", "pair", "t0", "t1", "level", "value", "tstar", "in_zone"],
+                   "summary": None, "summary_in": None}
+            with gzip.open(d / "cases.json.gz", "wt", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+            self.state[s] = "ready"
+            log(f"[{s}] 라벨 없음 — 사례·성적 생략 (운용 화면 전용)  {time.time() - t0:.0f}s")
+            return
         items = []; keys = {}; item_pairs = []   # item_pairs: 항목별 (ship_a, ship_b, t0, t1) — 관제구역 판정용
         def kidx(a, b):
             k = f"{a}|{b}"
@@ -509,7 +530,7 @@ class Data:
                     "land_sup": nc["land_sup"], "masked_alert": nc["masked_alert"], "nolabel_alert": nc["nolabel_alert"]}
         summary = summ(ev, fr, n_cat); summary_in = summ(ev[ev.inz.astype(bool)], fr[fr.inz.astype(bool)], n_in)
         summary["fa_alarm_h_in"] = summary_in["fa_alarm_h"]; summary["fa_warn_h_in"] = summary_in["fa_warn_h"]   # (이전 화면 호환)
-        out = {"cats": [{"key": k, "group": g_, "label": l, "desc": ds, "n": n_cat[k], "n_in": n_in[k]} for k, g_, l, ds in CATS],
+        out = {"labeled": True, "cats": [{"key": k, "group": g_, "label": l, "desc": ds, "n": n_cat[k], "n_in": n_in[k]} for k, g_, l, ds in CATS],
                "sids": sids, "items": items, "item_row": ["cat", "pair", "t0", "t1", "level", "value", "tstar", "in_zone"],
                "summary": summary, "summary_in": summary_in}
         with gzip.open(d / "cases.json.gz", "wt", encoding="utf-8") as f:
@@ -542,10 +563,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 self._send((HERE / "console.html").read_bytes(), "text/html; charset=utf-8")
             elif u.path == "/api/sessions":
-                self.send_json({"tick": TICK, "chunk": CHUNK, "sessions": [dict(D.meta[s], state=D.state[s]) for s in D.sessions]})
+                self.send_json({"tick": TICK, "chunk": CHUNK, "sessions": [dict(D.meta[s], state=D.state[s], labeled=D.labeled[s]) for s in D.sessions]})
             elif u.path == "/api/static":
                 self.send_json({"zones": D.zones, "khoa": D.khoa, "kcg": D.kcg, "th": D.th, "mask_reasons": MASK_REASONS, "mask_labels": MASK_LABELS,
-                                "label": {"close_d": LSPEC["event"]["close_d_nm"], "close_x": LSPEC["event"]["close_x_nm"], "warn_max": WARN_MAX},
+                                "label": {"close_d": (LSPEC["event"]["close_d_nm"] if LSPEC else 0.3), "close_x": (LSPEC["event"]["close_x_nm"] if LSPEC else 0.5), "warn_max": WARN_MAX},
                                 "cats": [{"key": k, "group": g, "label": l, "desc": ds} for k, g, l, ds in CATS],
                                 "stale_sec": 60, "ecm": ECM, "model": {"name": "tcn_B_actual", "feat": "B"},
                                 "pair_row": ["a", "b", "g", "g0", "g1", "r", "y", "tau", "dcpa", "tcpa", "rng", "land", "scope", "fill", "pair", "reason", "since", "ecm_ab", "ecm_ba"],
@@ -587,7 +608,7 @@ def main():
     ap.add_argument("--prepare", action="store_true"); ap.add_argument("--no-prepare", action="store_true"); ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     D = Data(a.sessions, a.threads, a.v)
-    print("세션: " + ", ".join(f"{s} {D.meta[s]['hours']}h 쌍 {D.meta[s]['n_pairs']:,} {D.state[s]}" for s in D.sessions) + f"   임계 {D.th}")
+    print("세션: " + ", ".join(f"{s} {D.meta[s]['hours']}h 쌍 {D.meta[s]['n_pairs']:,} {D.state[s]}{'' if D.labeled[s] else ' 라벨없음(운용만)'}" for s in D.sessions) + f"   임계 {D.th}")
     if a.prepare:
         for s in D.sessions: D.prepare(s)
         return 0

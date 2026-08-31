@@ -202,11 +202,17 @@ function save(){ try{ localStorage.setItem("replay.state", JSON.stringify({sessi
 // 실시간 모드 — 화면은 현재 시각까지 받은 것만 쓴다: 라벨·사례·성적(사후 정보) 숨김, 밀도 띠는 현재까지 완료된 구간만.
 // 판정(stream.py)은 원래 미래를 안 보므로 지도·목록·등급·지속시간은 그대로. 시각 이동은 시뮬레이션 시각을 옮기는 것.
 function applyLiveUI(){
+  const lab = !S || S.labeled !== false;   // 라벨 없는 세션 = 운용 화면 전용 (사후 검토 없음, 실시간 모드 고정)
+  if(!lab) st.live = true;
   if(st.live) st.truth = false;
   document.body.classList.toggle("live", st.live);
-  document.getElementById("truth").setAttribute("aria-pressed", st.truth); document.getElementById("live").setAttribute("aria-pressed", st.live);
+  const lb = document.getElementById("live"); lb.disabled = !lab;
+  lb.title = lab ? "실시간 모드 = 운용 화면 — 그 시각까지 받은 것만: 판정·시나리오만 표시, 사후 정보(라벨·사례·성적)는 숨김. 끄면 사후 검토(판정이 맞았나 정답과 대조). 시각 이동은 시뮬레이션 시각을 옮기는 것"
+                 : "이 세션은 라벨(사후 정답)이 없어 운용 화면만 있습니다 — 사후 검토를 열려면 vts.label 로 라벨을 만들고 이 세션 캐시를 지운 뒤 재기동";
+  document.getElementById("truth").setAttribute("aria-pressed", st.truth); lb.setAttribute("aria-pressed", st.live);
   for(const b of document.querySelectorAll("#tabs .tab")) b.setAttribute("aria-selected", b.dataset.tab===st.tab);
-  document.getElementById("modetxt").textContent = st.live ? "실시간 모드 · 현재 시각까지 받은 것만 (라벨·사례·성적 없음)" : "스트리밍 판정 · 3초 틱 · 외삽 위치";
+  document.getElementById("modetxt").textContent = st.live ? (lab ? "실시간 모드(운용) · 그 시각까지 받은 것만 — 판정만 표시" : "운용 화면 · 라벨 없는 세션 — 판정만 표시")
+                                                           : "사후 검토 · 판정이 맞았나 라벨(사후 정답)과 대조 · 3초 틱 · 외삽 위치";
   dc.title = st.live ? "5분 구간별 스트리밍 경보 쌍·틱 수 (W/A/E, 로그 눈금) — 실시간 모드: 현재 시각까지 완료된 구간만, 미래는 비움 · 클릭 = 이동"
                      : "5분 구간별 스트리밍 경보 쌍·틱 수 (W/A/E, 로그 눈금) · 아래 흰 점 = 라벨 경보 있음 · 위 눈금 = 선택한 사례 범주 · 클릭 = 이동";
 }
@@ -437,7 +443,7 @@ function renderList(){
   if(st.truth){ const yc=[0,0,0,0]; let fa=0, miss=0, unj=0, mask=0; sc.forEach(p=>{ const g = p[2], y = p[6]; if(y>=0) yc[y]++; if(g>0 && y===0) fa++; if(g===0 && y>0) miss++; if(g<0 && y>0) unj++; if(g>0 && y===-1) mask++; });
     extra = `<span>실제 경보 <b>${yc[1]+yc[2]+yc[3]}</b> (${yc[1]}·${yc[2]}·${yc[3]})</span><span>헛경보 <b style="color:var(--g1)">${fa}</b></span><span>놓침 <b style="color:var(--miss)">${miss}</b></span><span style="color:var(--ink3)" title="판정 없음(이력 부족 등) · 라벨 마스크 구간에 낸 경보">미판정 ${unj} · 마스크 ${mask}</span>`; }
   const nLand = (sc.excluded||[]).length; const nAll = f.pairs.filter(p=>p[12]===1).length;
-  document.getElementById("status").innerHTML = `<span>선박 <b>${f.ships.length}</b></span><span>감시 쌍 <b>${sc.length}</b>${st.scope?`<span style="color:var(--ink3)"> / 전체 ${nAll}</span>`:""}</span>${st.land!=="off"?`<span>육지 제외 <b>${nLand}</b></span>`:""}<span>경보 <b>${alerts.length}</b> (W ${cnt[1]} · A ${cnt[2]} · E ${cnt[3]})</span><span>섹터별 경보 (W·A·E): ${secTxt}</span>${extra}<span class="sp">모델 B · 임계 ${ST.th.map(v=>v.toFixed(2)).join("/")} · ${st.live ? '<span class="score" title="실시간 모드 — 라벨이 없어 성적을 낼 수 없음 (사후 평가는 실시간 모드를 끄면)">실시간 모드</span>' : scoreText()} · <kbd>space</kbd> <kbd>←→</kbd>${st.live ? "" : " <kbd>n</kbd><kbd>p</kbd>"}</span>`;
+  document.getElementById("status").innerHTML = `<span>선박 <b>${f.ships.length}</b></span><span>감시 쌍 <b>${sc.length}</b>${st.scope?`<span style="color:var(--ink3)"> / 전체 ${nAll}</span>`:""}</span>${st.land!=="off"?`<span>육지 제외 <b>${nLand}</b></span>`:""}<span>경보 <b>${alerts.length}</b> (W ${cnt[1]} · A ${cnt[2]} · E ${cnt[3]})</span><span>섹터별 경보 (W·A·E): ${secTxt}</span>${extra}<span class="sp">모델 B · 임계 ${ST.th.map(v=>v.toFixed(2)).join("/")} · ${st.live ? `<span class="score" title="${(S&&S.labeled===false)?"라벨 없는 세션 — 운용 화면 전용 (사후 검토 없음)":"운용 화면 — 정답·성적은 실시간 모드를 끄고 사후 검토에서"}">${(S&&S.labeled===false)?"운용 (라벨 없음)":"실시간 모드(운용)"}</span>` : scoreText()} · <kbd>space</kbd> <kbd>←→</kbd>${st.live ? "" : " <kbd>n</kbd><kbd>p</kbd>"}</span>`;
   // 실시간 모드 우측 탭: '시나리오'를 고르면 경보 목록 대신 시나리오 목록 (상태줄은 그대로)
   const scnOn = st.live && st.tab === "scn";
   document.getElementById("list").style.display = scnOn ? "none" : "";
@@ -686,7 +692,7 @@ async function init(){
   const pts = ST.zones.flatMap(z=>z.points); const m = 0.03;
   BBOX = [Math.min(...pts.map(p=>p[0]))-m, Math.min(...pts.map(p=>p[1]))-m, Math.max(...pts.map(p=>p[0]))+m, Math.max(...pts.map(p=>p[1]))+m];
   resize(); fit();
-  const sel = document.getElementById("ses"); sel.innerHTML = SES.map(s=>`<option value="${s.name}">${s.name} · ${s.hours}h</option>`).join("");
+  const sel = document.getElementById("ses"); sel.innerHTML = SES.map(s=>`<option value="${s.name}">${s.name} · ${s.hours}h${s.labeled===false?" · 라벨없음":""}</option>`).join("");
   const hp = new URLSearchParams(location.hash.replace(/^#/, "")); if(hp.get("s") && SES.find(s=>s.name===hp.get("s"))) st.session = hp.get("s");
   if(hp.has("truth")) st.truth = hp.get("truth")==="1";   // 검증용 진입 상태 (#truth=1&case=event_late)
   if(hp.has("live")) st.live = hp.get("live")==="1";      // #live=1 = 실시간 모드로 진입
@@ -698,7 +704,7 @@ async function init(){
   document.getElementById("stepf").onclick = e=>step(e.shiftKey?60:TK); document.getElementById("stepb").onclick = e=>step(e.shiftKey?-60:-TK);
   document.getElementById("slider").oninput = e=>{ seek(S.t0 + (+e.target.value)*TK); };
   const tb = document.getElementById("truth"); tb.setAttribute("aria-pressed", st.truth); tb.onclick = ()=>{ st.truth = !st.truth; tb.setAttribute("aria-pressed", st.truth); renderAll(); };
-  document.getElementById("live").onclick = ()=>{ st.live = !st.live; st.caseIdx = -1; caseList.key = null; applyLiveUI(); renderLegend(); renderAll(); };
+  document.getElementById("live").onclick = ()=>{ if(S && S.labeled===false) return; st.live = !st.live; st.caseIdx = -1; caseList.key = null; applyLiveUI(); renderLegend(); renderAll(); };
   document.getElementById("tabs").onclick = e=>{ const b = e.target.closest(".tab"); if(b) setTab(b.dataset.tab); };
   document.getElementById("scnitems").onclick = e=>{ const b = e.target.closest(".card"); if(!b) return; const i = +b.dataset.i;
     if(e.target.closest("[data-play]")){ if(st.scn===i){ togglePlay(); renderScenarios(); } else startScenario(i, true); return; }
