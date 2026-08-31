@@ -81,6 +81,29 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 | `data/static/해양수산부…` SHP | 해안선 등 원천 124MB (만들어 둔 캐시는 저장소에 포함) | 캐시 재생성 때만 |
 | `data/`(labels·dataset) · `preds/` · `reports/stream` 판정 표 | 라벨 1.6G · 학습셋 8.5G · 예측 · 판정 표 971M — 원본이 있으면 전부 재생성 가능 | 평가 · 임계 · 평가 콘솔 |
 
+### 빠른 시작 — 원본 세션 parquet 하나로
+
+```bash
+git clone <이 저장소 주소> && cd vts-collision-early-warning
+uv sync && source .venv/bin/activate         # Python 3.11~3.12 · GPU 권장 (cu121 torch 자동 설치)
+# 원본 parquet 를 data/session_16/ 처럼 둔다 — 폴더명은 session_ 으로 시작
+
+# ① 실사용(운용): 판정 → 관제 화면. 라벨·전처리 불필요
+python -m vts.stream --session session_16 --tick 3 --ships --tag _full
+python reports/stream_console/server.py      # http://127.0.0.1:8766 → 실시간 모드 ON = 운용 화면
+
+# ② 사후 검토: 정답 라벨을 만들어 판정과 대조
+python -m vts.pipeline session_16            # 전처리→라벨 6단계 + 그 세션 콘솔 캐시 정리
+pkill -f "stream_console/server.py"; python reports/stream_console/server.py
+#   화면에서 실시간 모드 OFF + '실제 라벨' 버튼 → 정답 겹침·사례 항법·성적
+```
+
+클론만으로 ①·② 전부 동작합니다 — 2026-08-31 새 클론 + 원본 세션 하나(session_14)로 판정 31초·라벨 6단계·콘솔
+기동까지 전 과정 검증. 라벨 없는 세션은 콘솔에 `라벨없음`(운용 화면 전용)으로 뜹니다. 화면 규칙·판정기 상세는
+[docs/8](docs/8-streaming.md).
+
+### 단계별 전체 명령 (재현·재실험)
+
 ```bash
 # 진단 — 임계값을 다시 정할 때 근거 재산출
 python -m vts.diagnose --memory 64GB --out reports/diagnose.json
