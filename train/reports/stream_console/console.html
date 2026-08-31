@@ -397,7 +397,8 @@ function draw(){
     if(moving){ const r2 = cog*Math.PI/180; ctx.save(); ctx.translate(x,y); ctx.rotate(r2); ctx.beginPath(); ctx.moveTo(0,-L); ctx.lineTo(L*0.6,L*0.8); ctx.lineTo(0,L*0.4); ctx.lineTo(-L*0.6,L*0.8); ctx.closePath(); if(stale){ ctx.lineWidth = 1.2; ctx.stroke(); } else { ctx.fill(); edge(); } ctx.restore(); }
     else { ctx.beginPath(); ctx.arc(x,y,Math.max(2.5,L*0.45),0,Math.PI*2); if(stale){ ctx.lineWidth = 1.2; ctx.stroke(); } else { ctx.fill(); edge(); } }   // 외삽이 오래된(15초+) 표적은 속 빈 기호
     if(g>=2 || code===st.selShip || s[0]===st.hover){ ctx.strokeStyle = g>=2?GC[g]:"#55B7FF"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x,y,L+5,0,Math.PI*2); ctx.stroke(); }
-    if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.font = "10px IBM Plex Mono, monospace"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(10,20,28,.85)"; ctx.strokeText(code, x+L+4, y+3); ctx.fillStyle = g? GC[g] : (tgt ? "#B8CCDA" : "#6E7C86"); ctx.fillText(code, x+L+4, y+3); }
+    if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.font = "10px IBM Plex Mono, monospace"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(10,20,28,.85)"; ctx.strokeText(code, x+L+4, y+3); ctx.fillStyle = g? GC[g] : (tgt ? "#B8CCDA" : "#6E7C86"); ctx.fillText(code, x+L+4, y+3);
+      if(age >= FEED_DOWN && (g>0 || code===st.selShip || st.focus)){ const wpx = ctx.measureText(code).width; const wt = `⚠${age}s`; ctx.strokeText(wt, x+L+8+wpx, y+3); ctx.fillStyle = GC[1]; ctx.fillText(wt, x+L+8+wpx, y+3); } }   // 조우 대상 선박의 수신 두절 — 배 단위 표기
     ctx.globalAlpha = 1;
   }
   const FD = feedState();   // 수신 두절 띠 — 전역 수신 공백(원본 피드 끊김)을 화면에 명시. 배·쌍이 사라지는 게 판정 문제가 아니라 데이터 공백임을 보이게
@@ -429,6 +430,9 @@ function renderList(){
   const list = document.getElementById("list"); const r = frameAt(st.ep);
   if(!r){ list.innerHTML = '<div class="empty">조각 불러오는 중…</div>'; document.getElementById("cnt").innerHTML = ""; document.getElementById("status").innerHTML = "<span>조각 불러오는 중…</span>"; return; }
   const {c, f} = r; const sc = scoped(f);
+  const ageOf = new Map(f.ships.map(s=>[s[0], s[5]]));   // 선박별 마지막 수신 후 초 — 조우 상대 중 누가 수신 두절인지 표시 (2026-08-31 사용자: 배 단위로 조치하려면 배 단위로 보여야)
+  const wmark = i => { const w = ageOf.get(i); return w==null ? ' <span style="color:var(--g1)" title="이 선박 수신 없음 60초+ — 활성에서 빠짐">⚠60s+</span>'
+    : (w >= FEED_DOWN ? ` <span style="color:var(--g1)" title="이 선박 마지막 수신 후 ${w}초 — 위치는 외삽">⚠${w}s</span>` : ""); };
   let rows = sc.filter(p=>p[2]>0).map(p=>({p, g:p[2], miss:false}));
   if(st.truth) rows = rows.concat(sc.filter(p=>p[2]===0 && p[6]>0).map(p=>({p, g:0, miss:true})));
   if(st.selSid!=null && !rows.some(x=>c.sids[x.p[14]]===st.selSid)){ const fp = f.pairs.find(p=>c.sids[p[14]]===st.selSid); if(fp && fp[12]===1){ zsOf(fp, zonesOf(f)); const sup = st.land!=="off" && fp[11]===1 && fp[2]>0; rows.push({p:fp, g:sup?0:Math.max(fp[2],0), miss:false, extra:true, sup}); } }
@@ -441,7 +445,7 @@ function renderList(){
     const right = miss ? `τ′ ${nz(p[7],"–")}분` : (g>0 ? (p[16]!=null ? sinceText(st.ep - p[16]) : "–") : (sup ? "억제 · 육지" : p[2]<0 ? "판정 없음" : ""));
     const chip = miss ? '<span class="chip miss" title="라벨 경보인데 화면에 경보 없음">놓</span>' : `<span class="chip g${g}">${g>0?GN[g][0]:"–"}</span>`;
     return `<button class="row" data-key="${esc(key)}" aria-selected="${st.selSid===key}">
-      ${chip}<span class="ships mono">${esc(a)} ↔ ${esc(b)} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${right}</span>
+      ${chip}<span class="ships mono">${esc(a)}${wmark(p[0])} ↔ ${esc(b)}${wmark(p[1])} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${right}</span>
       <span class="sub"><span>${esc(a)} 관점 <b>${ecmName(p[17])}</b></span><span>${esc(b)} 관점 <b>${ecmName(p[18])}</b></span>
       <span>DCPA <b class="mono">${p[8]==null?"–":p[8].toFixed(2)}</b> nm</span><span>TCPA <b class="mono">${p[9]==null?"–":p[9].toFixed(1)}</b> 분</span><span>거리 <b class="mono">${p[10]==null?"–":p[10].toFixed(2)}</b> nm</span>${p[5]!=null?`<span>r <b class="mono">${p[5].toFixed(2)}</b></span>`:""}${st.truth?labelTag(p):""}</span></button>`;
   }).join("");
@@ -566,7 +570,11 @@ function renderTimeline(){
   const full0 = RAv.length ? RAv[0][0] : RA[0][0], full1 = RAv.length ? RAv[RAv.length-1][0] : RA[RA.length-1][0]; const fullLab = st.live ? "지금까지" : "쌍 전체";
   const R = RAv.filter(r=>r[0]>=w0 && r[0]<=w1);
   const desc = i => { const s = TL.ships[i]; return `<span style="color:var(--ink3)">(${esc(s.type||"?")}${s.loa?` ${s.loa}m`:""}${s.target?"":" · 관제대상 아님"})</span>`; };
-  const names = `<span class="mono"><b>${esc(TL.a)}</b>${desc(0)} <b>↔ ${esc(TL.b)}</b>${desc(1)}</span>`;
+  const fr0 = frameAt(st.ep);   // 현재 틱의 선박별 수신 상태 — 어느 배가 두절인지 헤더에
+  const rxm = code => { if(!fr0) return ""; const i = fr0.c.codes.indexOf(code); const sr = i>=0 ? fr0.f.ships.find(s2=>s2[0]===i) : null;
+    return sr==null ? ' <span style="color:var(--g1)" title="이 선박 수신 없음 60초+ — 활성에서 빠짐">⚠수신 60s+</span>'
+      : (sr[5] >= FEED_DOWN ? ` <span style="color:var(--g1)" title="이 선박 마지막 수신 후 ${sr[5]}초 — 위치는 외삽">⚠${sr[5]}s</span>` : ""); };
+  const names = `<span class="mono"><b>${esc(TL.a)}</b>${rxm(TL.a)}${desc(0)} <b>↔ ${esc(TL.b)}</b>${rxm(TL.b)}${desc(1)}</span>`;
   if(!R.length){ hd.innerHTML = `${names}<span>이 창에 판정 없음${RAv.length ? ` (${fullLab} ${fmtHM(full0)} → ${fmtHM(full1)})` : " (지금까지 판정 없음)"}</span>${closeBtn}`; bindClose(); tctx.clearRect(0, 0, tlc.width, tlc.height); return; }
   const t0 = R[0][0], t1 = st.live ? st.ep : R[R.length-1][0];
   const geR = r => (r[1] < 0 ? -1 : (st.land!=="off" && r[9]===1 ? 0 : r[1]));   // 화면 등급 = 육지 억제 뒤
