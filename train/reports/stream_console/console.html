@@ -327,6 +327,15 @@ function drawStatic(){
 // ---- 그리기 ---------------------------------------------------------------
 let shipPos = new Map();   // 현재 틱 선박 idx -> [x,y,cog,sog,age]
 function line(a, b, col, w, dash, alpha){ ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash||[]); ctx.globalAlpha = nz(alpha, 1); ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+const FEED_DOWN = 15;   // 초. 전 선박의 마지막 수신이 이보다 오래되면 '수신 두절' — 평상시 min(age)≈0~4초. 인과 정보라 실시간 모드에서도 성립 (2026-08-31)
+function feedState(){
+  const r = frameAt(st.ep); if(!r) return null;
+  const look = f=>{ let m = null; for(const s of f.ships){ if(s[5]!=null && (m==null || s[5]<m)) m = s[5]; } return m; };
+  const m = look(r.f);
+  if(m!=null) return {down: m >= FEED_DOWN, secs: m};
+  for(let i=r.c.frames.length-1;i>=0;i--){ const fr = r.c.frames[i]; if(fr.t<=st.ep && fr.ships.length){ const mm = look(fr); if(mm!=null) return {down:true, secs: st.ep - (fr.t - mm)}; } }
+  return {down:true, secs:null};   // 조각(20분) 안에 수신 흔적이 없음 — 길이 미상
+}
 function draw(){
   ctx.fillStyle = "#0A141C"; ctx.fillRect(0,0,W,H);
   if(!ST) return;
@@ -391,6 +400,10 @@ function draw(){
     if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.font = "10px IBM Plex Mono, monospace"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(10,20,28,.85)"; ctx.strokeText(code, x+L+4, y+3); ctx.fillStyle = g? GC[g] : (tgt ? "#B8CCDA" : "#6E7C86"); ctx.fillText(code, x+L+4, y+3); }
     ctx.globalAlpha = 1;
   }
+  const FD = feedState();   // 수신 두절 띠 — 전역 수신 공백(원본 피드 끊김)을 화면에 명시. 배·쌍이 사라지는 게 판정 문제가 아니라 데이터 공백임을 보이게
+  if(FD && FD.down){ ctx.fillStyle = "rgba(232,177,51,.15)"; ctx.fillRect(0, 0, W, 24);
+    ctx.fillStyle = "#E8B133"; ctx.font = "12px IBM Plex Sans KR, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(`⚠ 데이터 수신 두절 ${FD.secs!=null ? durText(FD.secs) : "60초 이상"} — 60초까지는 외삽 위치, 그 뒤 표적 소멸`, W/2, 16); ctx.textAlign = "start"; }
   document.getElementById("focusnote").style.display = (st.focus && st.selSid!=null) ? "block" : "none";
 }
 function pairFit(key, frac, zmax){   // 선택한 쌍이 화면 폭의 frac 을 차지하는 배율로 맞추고 가운데로 (최소 1nm 폭)
@@ -447,7 +460,7 @@ function renderList(){
   if(st.truth){ const yc=[0,0,0,0]; let fa=0, miss=0, unj=0, mask=0; sc.forEach(p=>{ const g = p[2], y = p[6]; if(y>=0) yc[y]++; if(g>0 && y===0) fa++; if(g===0 && y>0) miss++; if(g<0 && y>0) unj++; if(g>0 && y===-1) mask++; });
     extra = `<span>실제 경보 <b>${yc[1]+yc[2]+yc[3]}</b> (${yc[1]}·${yc[2]}·${yc[3]})</span><span>헛경보 <b style="color:var(--g1)">${fa}</b></span><span>놓침 <b style="color:var(--miss)">${miss}</b></span><span style="color:var(--ink3)" title="판정 없음(이력 부족 등) · 라벨 마스크 구간에 낸 경보">미판정 ${unj} · 마스크 ${mask}</span>`; }
   const nLand = (sc.excluded||[]).length; const nAll = f.pairs.filter(p=>p[12]===1).length;
-  document.getElementById("status").innerHTML = `<span>선박 <b>${f.ships.length}</b></span><span>감시 쌍 <b>${sc.length}</b>${st.scope?`<span style="color:var(--ink3)"> / 전체 ${nAll}</span>`:""}</span>${st.land!=="off"?`<span>육지 제외 <b>${nLand}</b></span>`:""}<span>경보 <b>${alerts.length}</b> (W ${cnt[1]} · A ${cnt[2]} · E ${cnt[3]})</span><span>섹터별 경보 (W·A·E): ${secTxt}</span>${extra}<span class="sp">모델 B · 임계 ${ST.th.map(v=>v.toFixed(2)).join("/")} · ${st.live ? `<span class="score" title="${(S&&S.labeled===false)?"라벨 없는 세션 — 운용 화면 전용 (사후 검토 없음)":"운용 화면 — 정답·성적은 실시간 모드를 끄고 사후 검토에서"}">${(S&&S.labeled===false)?"운용 (라벨 없음)":"실시간 모드(운용)"}</span>` : scoreText()} · <kbd>space</kbd> <kbd>←→</kbd>${st.live ? "" : " <kbd>n</kbd><kbd>p</kbd>"}</span>`;
+  document.getElementById("status").innerHTML = `<span>선박 <b>${f.ships.length}</b></span><span>감시 쌍 <b>${sc.length}</b>${st.scope?`<span style="color:var(--ink3)"> / 전체 ${nAll}</span>`:""}</span>${st.land!=="off"?`<span>육지 제외 <b>${nLand}</b></span>`:""}<span>경보 <b>${alerts.length}</b> (W ${cnt[1]} · A ${cnt[2]} · E ${cnt[3]})</span>${(()=>{ const FD = feedState(); return FD && FD.down ? `<span title="전 선박의 마지막 수신 이후 경과 — 원본 피드의 전역 공백. 60초(COAST_MAX)까지는 외삽으로 유지, 그 뒤 표적이 활성에서 빠짐"><b style="color:var(--g1)">⚠ 수신 두절 ${FD.secs!=null?durText(FD.secs):"60초+"}</b></span>` : ""; })()}<span>섹터별 경보 (W·A·E): ${secTxt}</span>${extra}<span class="sp">모델 B · 임계 ${ST.th.map(v=>v.toFixed(2)).join("/")} · ${st.live ? `<span class="score" title="${(S&&S.labeled===false)?"라벨 없는 세션 — 운용 화면 전용 (사후 검토 없음)":"운용 화면 — 정답·성적은 실시간 모드를 끄고 사후 검토에서"}">${(S&&S.labeled===false)?"운용 (라벨 없음)":"실시간 모드(운용)"}</span>` : scoreText()} · <kbd>space</kbd> <kbd>←→</kbd>${st.live ? "" : " <kbd>n</kbd><kbd>p</kbd>"}</span>`;
   // 실시간 모드 우측 탭: '시나리오'를 고르면 경보 목록 대신 시나리오 목록 (상태줄은 그대로)
   const scnOn = st.live && st.tab === "scn";
   document.getElementById("list").style.display = scnOn ? "none" : "";
