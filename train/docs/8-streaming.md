@@ -58,7 +58,7 @@ UTC 형식으로 그대로 찍으면 KST 이고 **+9시간 하면 안 됩니다*
 python reports/stream_console/server.py      # http://127.0.0.1:8766  (캐시 reports/stream_console/cache, 첫 기동 ~10초)
 ```
 
-아래는 화면 규칙입니다. 서버가 내는 API 응답·행 형식·캐시 파일·시나리오 JSON 의 계약은 [§8.5](#85-콘솔-서버-내부--api--캐시--시나리오-형식)에 있습니다.
+아래는 화면 규칙입니다. 서버가 내는 API 응답·행 형식·캐시 파일·시나리오 JSON 의 계약은 [§8.4](#84-콘솔-서버-내부--api--캐시--시나리오-형식)에 있습니다.
 
 | 요소 | 규칙 |
 |---|---|
@@ -108,21 +108,7 @@ python reports/label_review/server.py        # http://127.0.0.1:8765
 
 ---
 
-## 8.4 추론 패키지 — `dist/vts-inference`
-
-원본 세션 parquet 하나를 넣으면 판정 표 + 선박 표 + 경보 CSV 가 나오는 독립 패키지(21MB, zip 20.6MB). `src/vts` 모듈 18개(2026-08-28 빌드 — 08-31 추가된 `pipeline.py` 는 없음),
-`models/tcn_B_actual`, `data/static`(제원·섹터·해안선 캐시), `data/dataset_actual/spec.json`, 샘플 원본(session_11),
-기준 출력(2시간 창)과 `compare.py`(재현 확인, 등급 일치 100% PASS)로 구성됩니다. 평가 콘솔은 라벨이 필요해 넣지
-않았습니다. 구성과 주의는 패키지의 README.
-
-```bash
-./run_stream.sh session_11 --start "2024-09-04 05:00" --hours 2     # 2시간 창: GPU 40초
-python compare.py                                                   # 기준 출력과 대조
-```
-
----
-
-## 8.5 콘솔 서버 내부 — API · 캐시 · 시나리오 형식
+## 8.4 콘솔 서버 내부 — API · 캐시 · 시나리오 형식
 
 평가 콘솔은 `reports/stream_console/server.py`(표준 라이브러리 `http.server` + DuckDB) 한 파일과 `console.html` 한 파일입니다.
 화면을 고치거나 다른 화면을 붙일 때 필요한 **계약**을 적습니다. 정의의 원천은 코드이고, 행의 열 이름 목록은 `/api/static` 의
