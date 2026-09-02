@@ -63,7 +63,8 @@ Alarm 은 현재 dcpa/tcpa 로 거의 결정되는 구간이라 두 모델이 �
 - `threshold_{lgbm,tcn}_B_actual_knee.txt` — 검증셋 무릎 규칙 + 평가셋 확인
 - `evaluate_{lgbm,tcn}_B_actual_op_knee.txt` — evaluate.py 전체 표 (같은 코드로 같은 날 재실행)
 - `sweep_w_eval_{lgbm,tcn}_B_actual.txt` — 평가셋 W 임계 곡선 (§2 의 원자료)
-- 모델·예측: `models/lgbm_B_actual/`, `preds/lgbm_B_actual{,_op}/`, 피처 캐시 `data/features/dataset_actual/` (1.4G)
+- 모델·예측: `models/lgbm_B_actual/`, `preds/lgbm_B_actual{,_op}/`. 피처 캐시 `data/features/dataset_actual/`(1.4G)는
+  2026-09-02 정리로 삭제 — 재학습 때 `python -m vts.lgbm --cache`(약 30초)로 다시 만들어짐
 
 ## 재현
 

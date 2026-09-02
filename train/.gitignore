@@ -37,7 +37,6 @@ reports/stream_console/cache/
 reports/stream_console/scenarios/
 !reports/label_review/
 reports/label_review/cache/
-reports/label_review/kcg_areas_check.png
 !reports/actual/
 !reports/lgbm_vs_tcn_actual/
 !reports/dedup.json
