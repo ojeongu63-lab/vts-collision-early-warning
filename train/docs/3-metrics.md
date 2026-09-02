@@ -110,7 +110,7 @@ excessive notifications 를 피하고 alert statistics 로 사후 분석하라"�
 | 지속 (since) | 연속 경보 구간의 시작(쌍 단위, 육지 억제 뒤 화면 등급) |
 | 사례 범주 | 사건 전체 / 예고 문제(놓침·5분 미만·Alarm 없음) / Alarm 오경보 / Warning 오경보 + 점검용(육지 억제·마스크 구간·라벨 없는 틱·판정 대상 아님) |
 
-관제범위 안 성적은 [6 §6.4](6-results.md), 콘솔 사용법은 [8 §8.3](8-streaming.md).
+관제범위 안 성적은 [6 §6.4](6-results.md), 콘솔 사용법은 [8 §8.2](8-streaming.md), 집계 코드가 내는 파일 형식은 [8 §8.5](8-streaming.md).
 
 ---
 
