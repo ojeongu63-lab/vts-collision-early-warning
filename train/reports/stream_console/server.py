@@ -16,6 +16,7 @@
 
 사용:  .venv/bin/python reports/stream_console/server.py            # http://127.0.0.1:8766
        .venv/bin/python reports/stream_console/server.py --prepare  # 캐시만 만들고 종료
+       다른 저장소의 세션이면 --stream-dir(판정 표) · --cache-dir · --scenarios-dir · --specs(제원) · --labels-dir(라벨) 를 그쪽으로
 """
 
 from __future__ import annotations
@@ -80,8 +81,9 @@ def q(name: str) -> str:
 
 
 class Data:
-    def __init__(self, sessions, threads, verbose=False):
+    def __init__(self, sessions, threads, verbose=False, specs=None, labels_dir=None):
         self.verbose = verbose
+        self.lab_root = Path(labels_dir) if labels_dir else LABELS   # 다른 원천 세션(예: AIS 원문)은 그 라벨 루트
         found = sorted(p.name[len("stream_"):-len("_3s_full.parquet")] for p in STREAM.glob("stream_session_*_3s_full.parquet")
                        if (STREAM / f"ships_{p.name[len('stream_'):-len('_3s_full.parquet')]}_3s_full.parquet").exists())
         self.sessions = [s for s in (sessions or found) if s in found]
@@ -94,15 +96,19 @@ class Data:
         self.khoa = load_khoa()
         kc = ROOT / "data/static/busan_kcg_areas.json"
         self.kcg = json.load(open(kc)) if kc.exists() else {"anchorages": [], "pilot_areas": []}
-        self.specs = load_specs(ROOT / "data/static/ship_specs.parquet")
+        self.specs = load_specs(Path(specs) if specs else ROOT / "data/static/ship_specs.parquet")
         self.th = json.load(open(ROOT / "models/tcn_B_actual/thresholds_op.json"))["thresholds"]
-        self.labeled = {s: (LABELS / s).is_dir() and any((LABELS / s).glob("*.parquet")) for s in self.sessions}
+        self.labeled = {s: (self.lab_root / s).is_dir() and any((self.lab_root / s).glob("*.parquet")) for s in self.sessions}
         self.meta = {s: self._meta(s) for s in self.sessions}
         self.state = {s: "ready" if (CACHE / s / "cases.json.gz").exists() else "pending" for s in self.sessions}
 
     def stream(self, s): return f"read_parquet('{STREAM}/stream_{s}_3s_full.parquet')"
     def ships(self, s):  return f"read_parquet('{STREAM}/ships_{s}_3s_full.parquet')"
-    def labels(self, s): return f"read_parquet('{LABELS}/{s}/*.parquet')"
+    def labels(self, s):
+        """라벨은 판정 표가 덮는 시각만 — 판정을 일부 창(--start/--hours)만 돌린 세션에서 창 밖 사건이 '누락'으로 잡히지 않게. 세션 전체 판정이면 그대로."""
+        m = self.meta.get(s) if hasattr(self, "meta") else None
+        src = f"read_parquet('{self.lab_root}/{s}/*.parquet')"
+        return f"(SELECT * FROM {src} WHERE epoch(t) BETWEEN {m['t0']} AND {m['t1']})" if m else src
     def runs_path(self, s): return CACHE / s / "alert_runs.parquet"
     def cur(self): return self.con.cursor()
 
@@ -324,7 +330,7 @@ class Data:
         return ab, ba
 
     def scenarios(self, s):
-        SCN_DIR.mkdir(exist_ok=True)
+        SCN_DIR.mkdir(parents=True, exist_ok=True)
         p = SCN_DIR / f"{s}.json"
         if p.exists():
             return json.load(open(p, encoding="utf-8"))
@@ -602,12 +608,19 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global STREAM, CACHE, SCN_DIR   # 아래 옵션으로 바꿀 수 있는 경로 (기본값은 위 상수 그대로)
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1"); ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--sessions", nargs="*", default=None); ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--prepare", action="store_true"); ap.add_argument("--no-prepare", action="store_true"); ap.add_argument("-v", action="store_true")
+    ap.add_argument("--specs", default=None, help="제원표 (기본 data/static/ship_specs.parquet). 다른 원천 세션이면 그 선박들의 제원표")
+    ap.add_argument("--labels-dir", default=None, help="라벨 루트 (기본 data/labels_actual) — <루트>/<세션>/*.parquet")
+    ap.add_argument("--stream-dir", default=str(STREAM), help="판정 표 폴더 (기본 reports/stream) — stream_<세션>_3s_full.parquet + ships_…")
+    ap.add_argument("--cache-dir", default=str(CACHE), help="세션별 캐시 폴더 (기본 reports/stream_console/cache)")
+    ap.add_argument("--scenarios-dir", default=str(SCN_DIR), help="시나리오 JSON 폴더 (기본 reports/stream_console/scenarios)")
     a = ap.parse_args()
-    D = Data(a.sessions, a.threads, a.v)
+    STREAM, CACHE, SCN_DIR = Path(a.stream_dir), Path(a.cache_dir), Path(a.scenarios_dir)
+    D = Data(a.sessions, a.threads, a.v, a.specs, a.labels_dir)
     print("세션: " + ", ".join(f"{s} {D.meta[s]['hours']}h 쌍 {D.meta[s]['n_pairs']:,} {D.state[s]}{'' if D.labeled[s] else ' 라벨없음(운용만)'}" for s in D.sessions) + f"   임계 {D.th}")
     if a.prepare:
         for s in D.sessions: D.prepare(s)

@@ -25,6 +25,7 @@ min_fill, 관제대상 범위, 제원 필수, 무릎 임계)를 그대로 따르
     python -m vts.stream --session session_4 --start "2024-02-09 05:00" --hours 7 --tick 3   # 7시간 창
     python -m vts.stream --session session_4 --tick 3 --ships --tag _full                   # 세션 전체 + 선박 표 (평가 콘솔 입력)
     python -m vts.stream --compare --session session_4 --tick 3 --tag _full                 # 배치 예측과 대조
+    다른 저장소의 세션이면 --data-dir(원본) · --specs(제원) · --labels-dir(라벨) · --out-dir(판정 표) 를 그쪽으로
 """
 
 from __future__ import annotations
@@ -161,8 +162,8 @@ def run(a) -> int:
     coast = Coast()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = Model(ck_dir, spec, dev, not a.no_amp)
-    specs = load_specs(ROOT / "data/static/ship_specs.parquet")
-    sp = pd.read_parquet(ROOT / "data/static/ship_specs.parquet", columns=["ship_code", "loa", "beam"])
+    specs = load_specs(Path(a.specs))
+    sp = pd.read_parquet(a.specs, columns=["ship_code", "loa", "beam"])
     LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); BEAM = dict(zip(sp.ship_code, sp.beam.astype(float)))
     print(f"모델 {model.name} (피처셋 {model.args['feat_set']}, 시퀀스 {len(model.qcols)} · 정적 {len(model.scols)})  임계 {model.th.tolist()}  "
           f"이력 하한 {min_fill:.0%}  정지 유예 {a.mov_hold:.0f}초  해안선 선분 {coast.n:,}  device {dev}", flush=True)
@@ -172,21 +173,21 @@ def run(a) -> int:
     if a.start:
         ep0 = int(pd.Timestamp(a.start).timestamp()); ep1 = ep0 + int(a.hours * 3600)
     else:   # 세션 전체
-        lo, hi = con.execute(f"SELECT epoch(min(szMsgSendDT))::BIGINT, epoch(max(szMsgSendDT))::BIGINT FROM read_parquet('{ROOT}/data/{a.session}/*.parquet')").fetchone()
+        lo, hi = con.execute(f"SELECT epoch(min(szMsgSendDT))::BIGINT, epoch(max(szMsgSendDT))::BIGINT FROM read_parquet('{a.data_dir}/{a.session}/*.parquet')").fetchone()
         ep0 = int(lo) // GRID_SEC * GRID_SEC; ep1 = int(hi) + 1
         a.start = str(pd.Timestamp(ep0, unit="s")); a.hours = round((ep1 - ep0) / 3600, 2)
     lead = ep0 - a.lead_min * 60
     raw = con.execute(f"""
         SELECT SHIP_CODE code, epoch(szMsgSendDT)::BIGINT ep, dLat::DOUBLE lat, dLon::DOUBLE lon,
                dSOG::DOUBLE sog, dCOG::INTEGER cog
-        FROM read_parquet('{ROOT}/data/{a.session}/*.parquet')
+        FROM read_parquet('{a.data_dir}/{a.session}/*.parquet')
         WHERE epoch(szMsgSendDT) >= {lead} AND epoch(szMsgSendDT) < {ep1}
           AND dLat IS NOT NULL AND dLon IS NOT NULL AND NOT isnan(dLat) AND NOT isnan(dLon)
           AND dLat BETWEEN 31 AND 40 AND dLon BETWEEN 120 AND 136
         ORDER BY ep, code""").df()
     print(f"원본 {len(raw):,}행 ({a.session}, {a.start} −{a.lead_min}분 ~ +{a.hours}h)", flush=True)
     LABEL = {}   # 라벨은 행 주석(y·sid)에만 — 판정엔 쓰지 않고, 대조(--compare)는 배치 표본의 라벨을 씁니다
-    lab_dir = ROOT / "data/labels_actual" / a.session
+    lab_dir = Path(a.labels_dir) / a.session
     if lab_dir.exists():
         lab = con.execute(f"""
             SELECT ship_a, ship_b, epoch(t)::BIGINT ep, y_tau::INT y, sid
@@ -416,6 +417,9 @@ def main() -> int:
     ap.add_argument("--lead-min", type=int, default=15, help="창 시작 전에 미리 밀어 넣을 분(이력 확보)")
     ap.add_argument("--model", default="tcn_B_actual", help="models/<이름> (best.pt + thresholds_op.json)")
     ap.add_argument("--dataset", default=str(ROOT / "data/dataset_actual"), help="학습셋 spec(피처·T·min_fill)과 --compare 의 배치 기준")
+    ap.add_argument("--data-dir", default=str(ROOT / "data"), help="원본 세션 루트 — <루트>/<세션>/*.parquet (6열). 다른 저장소의 세션이면 그쪽 data")
+    ap.add_argument("--specs", default=str(ROOT / "data/static/ship_specs.parquet"), help="제원(관제대상 판정·길이/폭 피처). 다른 원천 세션이면 그 선박들의 제원표")
+    ap.add_argument("--labels-dir", default=str(ROOT / "data/labels_actual"), help="행 주석(y·sid)용 라벨 루트 — <루트>/<세션>/*.parquet")
     ap.add_argument("--out-dir", default=str(ROOT / "reports/stream"))
     ap.add_argument("--tag", default="", help="출력 파일 이름 접미사")
     ap.add_argument("--land-every", type=int, default=5, help="육지 가로지름 재판정 간격(틱). 3초 틱이면 5 = 15초")

@@ -121,7 +121,7 @@ python reports/label_review/server.py        # http://127.0.0.1:8765
 | 판정 표 | `reports/stream/stream_<세션>_3s_full.parquet` 와 `ships_<세션>_3s_full.parquet` 가 **둘 다** 있는 세션만 자동 발견 (`--sessions` 로 제한 가능) |
 | 라벨 (선택) | `data/labels_actual/<세션>/*.parquet` 이 있으면 `labeled = true` — 라벨 열(y·τ′·사건·마스크)이 조인되고 사례·성적이 만들어짐. 없으면 빈 조인, 운용 화면 전용 |
 | 정적 | `data/static/busan_vts_zones.json`(4섹터) · `khoa_busan.json`(공식 층, `vts.geo.load_khoa`) · `busan_kcg_areas.json`(정박지·도선구역, 없어도 됨) · `ship_specs.parquet`(제원·관제대상 판정) · `models/tcn_B_actual/thresholds_op.json`(임계) · `data/labels_actual/spec.json`(라벨 상수, 없으면 코드 기본값) |
-| 옵션 | `--host 127.0.0.1 --port 8766 --threads 8` · `--prepare`(캐시만 만들고 종료) · `--no-prepare` · `--sessions session_4 session_7` · `-v`(요청 로그·조각 조립 시간). DuckDB `memory_limit` 은 코드 상수 24GB |
+| 옵션 | `--host 127.0.0.1 --port 8766 --threads 8` · `--prepare`(캐시만 만들고 종료) · `--no-prepare` · `--sessions session_4 session_7` · `-v`(요청 로그·조각 조립 시간). 다른 저장소의 세션을 볼 때 경로 바꾸기: `--stream-dir`(판정 표) · `--cache-dir` · `--scenarios-dir` · `--specs`(제원표) · `--labels-dir`(라벨 루트) — 기본값은 위 표의 경로. DuckDB `memory_limit` 은 코드 상수 24GB |
 | 상수 | 틱 3초 · 라벨 격자 10초 · 조각 1,200초(400틱) · 밀도 구간 300초 · 경보 구간을 끊는 공백 60초 · 오경보 구간 최소 길이 W 60초 / A 30초 · 늦은 예고 5분 · 시나리오 구간 공백 600초 / 앞 여유 30초 / 첫 경보 앞 120초 |
 
 기동하면 세션 메타를 만들고, 백그라운드 스레드가 세션마다 밀도·사례 캐시를 준비합니다(`state`: `pending → building → ready`,
