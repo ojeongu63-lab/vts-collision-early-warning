@@ -1,2 +1,5 @@
 __pycache__/
 .venv/
+
+# 판정기 실행 결과 (판정 표 parquet)
+out/

@@ -1,7 +1,8 @@
-# vts-realtime — AIS 원문 Kafka 실시간 수집·재생·검증
+# vts-realtime — AIS 원문 Kafka 실시간 수집·재생·판정
 
-부산항 VTS 충돌위험 판정의 실시간판입니다. 라벨·TCN 모델·스트리밍 판정기·평가 콘솔은 옆 저장소 `vts`(vts-collision-early-warning)에 있고,
-이 저장소는 데이터가 실시간으로 흘러 들어오는 길(Kafka 브로커·생산자·소비자)을 맡습니다.
+부산항 VTS 충돌위험 판정의 실시간판입니다. 라벨 정의·TCN 모델·피처 정의·평가 콘솔은 옆 저장소 `vts`(vts-collision-early-warning)에 있고,
+이 저장소는 데이터가 실시간으로 흘러 들어오는 길(Kafka 브로커·생산자·소비자)과 그 끝에서 판정하는 **판정기**를 맡습니다.
+판정기는 `vts.stream` 의 판정 부분을 떼어 낸 것이고, 부산 AIS 원문으로 모델을 평가하는 옆 저장소 `vts-test` 도 같은 판정기를 씁니다.
 
 기관이 원래 주기로 한 "통합물표정보" Kafka 배포 대신 **AIS 원문(NMEA `!AIVDM`)** 을 받게 되어,
 원문이 Kafka 로 실시간 들어오는 환경을 이 서버 안에 직접 만들었습니다.
@@ -12,8 +13,11 @@
 test_data/*.data ──▶ [3. 재생 Producer] ──▶ [1. 브로커  ┃ 2. 토픽 ais.raw ] ──▶ [4. 확인 Consumer] ──▶ 통과/실패
  (저장된 원문)        (수신기 흉내)              (메시지 보관소)                     (원본과 대조)
 
-다음 단계에서는 4번 자리에 해독기·판정기가 붙습니다:
-                                                ais.raw ──▶ 해독 Consumer ──▶ ais.position ──▶ 판정기
+앞으로 ais.raw 뒤에 해독 서비스와 판정 서비스가 붙고, 판정 서비스 안에서 5번 판정기가 돕니다:
+             ais.raw ──▶ 해독 서비스 ──▶ ais.position ──▶ 판정 서비스 [5. 판정기] ──▶ 경보
+
+같은 판정기를 vts-test 는 Kafka 없이 파일에서 바로 씁니다:
+       원문 파일 ──▶ 해독 ──▶ [5. 판정기] ──▶ 판정 표 ──▶ 정답과 채점
 ```
 
 | 파일 | 하는 일 |
@@ -21,6 +25,9 @@ test_data/*.data ──▶ [3. 재생 Producer] ──▶ [1. 브로커  ┃ 2. 
 | `docker-compose.yml` | Kafka 4.3.1 브로커 1대 (KRaft, 이 서버 안에서만 접속) |
 | `replay_producer.py` | 원문을 원래 수신 간격(배속 가능)대로 `ais.raw` 에 넣음 |
 | `verify_consumer.py` | `ais.raw` 를 읽어 원본 파일과 한 건씩 대조 (검사 8개) |
+| `src/vts_realtime/engine.py` | 판정기 — 위치 메시지를 하나씩 받고(`push`) 3초마다 판정(`tick`). 파일·Kafka 를 모름 |
+| `src/vts_realtime/run_file.py` | 파일 실행기 — 6열 세션 parquet → 판정기 → 판정 표 (`vts.stream` 과 같은 형식) |
+| `src/vts_realtime/compare_tables.py` | 판정 표 두 개를 행 단위로 대조 |
 
 ## 실행
 
@@ -28,6 +35,9 @@ test_data/*.data ──▶ [3. 재생 Producer] ──▶ [1. 브로커  ┃ 2. 
 Python 은 그 가상환경을 켠 상태(`source .venv/bin/activate`)에서 씁니다. 클라이언트는 `confluent-kafka`(librdkafka 기반)입니다.
 원문은 옆 저장소의 `../vts-test/test_data/*.data`(git 제외, 6.3GB, 과제 1 저장소)를 읽고, 다른 곳에 있으면 `--data-dir` 로 지정합니다.
 `docker` 가 권한 오류를 내면 사용자를 `docker` 그룹에 넣은 뒤 다시 로그인합니다(이미 열린 셸은 `newgrp docker`).
+판정기는 옆 저장소 `../vts` 를 개발 모드로 import 합니다(모델·피처 정의·쌍 찾기·해안선, 읽기만).
+판정 결과를 `vts.stream` 과 소수점까지 대조하므로 Python(3.11)과 수치 라이브러리(numpy·pandas·duckdb·pyarrow·scipy)를
+vts 와 같은 버전으로 고정했습니다(`pyproject.toml` 의 `constraint-dependencies`).
 
 ```bash
 K="docker exec vts-kafka /opt/kafka/bin"     # 컨테이너 안의 Kafka CLI
@@ -51,6 +61,11 @@ python replay_producer.py --start "2026-01-08 09:00" --minutes 10 --speed 10
 python verify_consumer.py
 python verify_consumer.py --group verify-1             # 그룹으로 읽고 끝에 커밋 → 다시 돌리면 0건
 
+# 5) 판정기 (Kafka 불필요) — 공식 session_4 의 1시간을 판정기로 → 같은 창을 vts.stream 으로 → 두 판정 표 대조
+python -m vts_realtime.run_file --session session_4 --start "2024-02-09 09:00" --hours 1          # → out/engine/
+python -m vts.stream --session session_4 --start "2024-02-09 09:00" --hours 1 --tick 3 --out-dir out/vts_stream
+python -m vts_realtime.compare_tables out/vts_stream/stream_session_4_3s.parquet out/engine/stream_session_4_3s.parquet
+
 # 손으로 보기
 $K/kafka-get-offsets.sh $B --topic ais.raw --time -2         # 가장 이른 오프셋 (-1 이면 끝)
 $K/kafka-console-consumer.sh $B --topic ais.raw --from-beginning --max-messages 3 \
@@ -61,7 +76,7 @@ $K/kafka-consumer-groups.sh $B --describe --group verify-1   # CURRENT-OFFSET ·
 
 이 버전(4.x)의 콘솔 도구는 예전 `--property` 대신 `--reader-property`(넣기)·`--formatter-property`(꺼내기)를 씁니다.
 
-## 네 단계 — 역할·원리·왜 필요한가
+## 단계별 — 역할·원리·왜 필요한가
 
 ### 1. 브로커 (`docker-compose.yml`)
 
@@ -149,7 +164,35 @@ $K/kafka-consumer-groups.sh $B --describe --group verify-1   # CURRENT-OFFSET ·
 **한계** — 원문 줄 해석(`parse`)은 재생기와 같은 함수를 씁니다. 이 함수가 틀리면 양쪽이 같이 틀려 검사가 잡지 못합니다.
 대신 결과의 수신 시각 범위와 줄 번호가 원본 파일과 맞는 것으로 간접 확인합니다.
 
-## 시험 결과 (2026-10-22)
+### 5. 판정기 (`src/vts_realtime/engine.py`)
+
+**역할** — 위치 메시지를 받아 3초마다 "어느 두 배가 얼마나 위험한가"(평시·Warning·Alarm·Emergency)를 판정합니다.
+Kafka 의 판정 서비스(다음 단계)와 `vts-test` 의 채점이 **같은 판정기**를 씁니다.
+
+**원리**
+1. **두 동작으로 나눔** — `vts.stream.run()` 은 parquet 읽기 → 판정 → 저장을 한 함수에서 했습니다. 그중 판정만 떼어 냈습니다.
+
+   | 동작 | 하는 일 | `vts/src/vts/stream.py` |
+   |---|---|---|
+   | `push(배, 시각, 위도, 경도, 속력, 침로)` | 메시지 하나로 배 상태 갱신 — 늦게 온 것·위치 점프(40kt 초과)·속력 이상을 거르고, 움직이면 정지 유예 시계를 다시 맞춤 | `ingest` (226~247줄) |
+   | `tick(t)` | t 시점 판정 — 등속 외삽 → 움직이는 배끼리 8nm 쌍 → 쌍별 10초 칸 이력 → 6nm 안·양쪽 제원·관제대상 포함·이력 30% 이상인 쌍을 모델로 → 운용 임계로 등급 | 틱 루프 (257~338줄) |
+
+2. **기억은 두 가지뿐** — 배마다 마지막 상태(`ship`)와 쌍마다 10초 칸 61개(10분) 이력(`pairs`). 모델 입력 60스텝이 이 이력에서 나옵니다.
+   둘 다 최근 10여 분 치라, 판정 서비스가 재시작해도 최근 15분 메시지를 다시 넣으면 복원됩니다.
+3. **입력이 어디서 왔는지 모름** — 파일도 Kafka 도 import 하지 않습니다. 같은 메시지를 같은 순서로 넣으면 같은 판정이 나옵니다.
+   부르는 쪽의 약속은 하나 — `tick(t)` 전에 수신 시각 ≤ t 인 메시지를 모두 `push`. 파일은 정렬돼 있어 쉽고,
+   Kafka 에서는 늦게 오는 메시지를 얼마나 기다릴지(워터마크)의 문제가 됩니다.
+4. **정답은 판정기 밖** — 실시간에는 정답(라벨)이 없으므로 판정기는 정답을 보지 않습니다. 채점용 정답은 실행기가 결과 행에 붙입니다.
+5. **계산은 vts 그대로** — 모델(TCN, 운용 임계 [0.33, 1.79, 2.65])·피처·쌍 찾기·해안선은 vts 에서 import 하고,
+   판정 코드는 `vts.stream` 의 줄을 그대로 옮겼습니다. 쌍 하나를 a 배 기준·b 배 기준 **두 방향**으로 모델에 넣습니다(판정 표의 `r0·g0`, `r1·g1`).
+
+**왜** — 평가(`vts-test`)와 실시간 시스템이 서로 다른 코드로 판정하면, 평가에서 잰 성능이 실시간 시스템의 성능이라고 말할 수 없습니다
+(실무에서 흔한 학습·운영 불일치). 판정기를 하나로 두면 같은 날을 두 쪽에서 돌려 판정이 같은지 확인할 수 있고,
+그러면 "평가 성적 = 운영 시스템 성적"이 됩니다. 판정 로직은 판정기에만 있으므로 Kafka 쪽은 꺼내고·넣고·쓰는 일만 합니다.
+
+## 시험 결과
+
+### 1~4. Kafka 수집·재생·확인 (2026-10-22)
 
 01-08 09:00~09:10 을 10배속으로 재생 → 14,182건, 60.3초, 실패 0.
 
@@ -163,6 +206,26 @@ $K/kafka-consumer-groups.sh $B --describe --group verify-1   # CURRENT-OFFSET ·
 이 시험은 브로커가 vts 저장소의 `kafka/` 폴더에 있을 때 한 것이고, 오프셋이 0 이 아니라 14,182 부터인 건
 첫 재생분(0~14,181)이 아래 함정으로 지워졌기 때문입니다. 같은 날 이 저장소로 옮긴 뒤 새 브로커(볼륨 `vts-realtime_kafka-data`)에
 토픽을 다시 만들고 같은 10분을 기다림 없이(`--speed 0`, 1.0초) 재생해 다시 대조했습니다 — 오프셋 0~14,181, 검사 8개 모두 통과.
+
+### 5. 판정기 (2026-10-23)
+
+공식 session_4 의 2024-02-09 09:00~10:00 을 판정기(`run_file`)와 원래 `vts.stream` 으로 각각 돌려 대조했습니다.
+창 앞 15분은 이력만 채우고 기록하지 않습니다(모델이 10분 이력을 보므로).
+
+| 항목 | 판정기 | vts.stream |
+|---|---|---|
+| 원본 메시지 (앞 15분 포함) | 241,785 | 241,785 |
+| 틱 (그중 기록) | 1,500 (1,200) | 1,500 (1,200) |
+| 판정 표 행 (6nm 안 쌍 × 틱) | 162,389 | 162,389 |
+| 모델로 판정한 행 | 89,372 (55.0%) | 89,372 (55.0%) |
+| 추론 (판정 행 × 두 방향) | 178,744 | 178,744 |
+| 거부 | 위치 점프 2 | 위치 점프 2 |
+| 틱당 처리 | 11ms | 11ms |
+
+`compare_tables` — 키(시각·배 a·배 b) 162,389행이 양쪽에 모두 있고, 판정 열 12개(점수 `r0·r1`, 등급 `g0·g1`,
+DCPA·TCPA·거리·육지·관제대상·이력 비율·접근 속도·상대 속력) 모두 **다른 행 0, 최대 차이 0** — 모델 점수까지 소수점 끝자리가 같습니다.
+판정하지 않은 45% 는 관제대상이 한 척도 없는 쌍(40.9%)과 이력이 30% 미만인 쌍(4.1%)입니다(제원 없는 쌍은 거의 0).
+틱당 11ms 는 3초(3,000ms) 예산의 0.4% 라 실시간으로 충분하고, 파일로 채점하면 하루(28,800틱)에 약 5분입니다(session_4 교통량 기준).
 
 ## 함정 — 과거 데이터를 넣으면 바로 지워짐
 
@@ -186,3 +249,12 @@ $K/kafka-consumer-groups.sh $B --describe --group verify-1   # CURRENT-OFFSET ·
 | 데이터 원천 | 재생 Producer | 기관 Kafka 또는 실제 수신기 |
 | Producer 설정 | `acks=all` + 멱등성 | 같음 |
 | Consumer | 수동 커밋, 그룹 | 같음 + LAG 상시 모니터링 |
+| 판정 로직 | 판정기 하나를 평가(vts-test)와 운영이 같이 씀 | 같음 — 평가와 운영의 코드가 갈라지지 않게 |
+
+## 앞으로
+
+1. **해독·정규화** — 원문(NMEA)을 해독해 판정기에 바로 넣는 길. 같은 원문을 옛 방식으로 바꾼 vts-test 의 session_16·17 과 값 대조
+2. **vts-test 채점** — 같은 판정기로 공식 세션 기준선을 다시 재고, 부산 AIS 의 두 기간(session_16·17)을 채점
+3. **해독·판정 서비스 (Kafka)** — `ais.raw` → 해독 서비스 → `ais.position` → 판정 서비스 → 경보. 기간마다 하루(01-08·02-10)를
+   Kafka 로 재생해 vts-test 와 판정이 같은지 대조하고, 실제 속도로 지연·LAG·재시작 복구를 확인
+4. **화면** — 실시간 경보 화면(여기) / 정답과 겹쳐 보는 사후 검토 화면(vts-test)

@@ -1,9 +1,26 @@
 [project]
 name = "vts-realtime"
 version = "0.1.0"
-description = "부산항 VTS 충돌위험 판정의 실시간판 — AIS 원문 Kafka 수집·재생·검증 (모델·판정 로직은 vts 저장소)"
+description = "부산항 VTS 충돌위험 판정의 실시간판 — AIS 원문 Kafka 수집·재생·검증 + 판정기(엔진). 모델·피처 정의는 vts 저장소"
 readme = "README.md"
 requires-python = ">=3.11, <3.13"
 dependencies = [
     "confluent-kafka>=2.15.1",
+    "vts",
 ]
+
+[build-system]
+requires = ["uv_build>=0.12.2,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+# vts 잠금(uv.lock)과 같은 버전 — 판정기 결과를 vts.stream 과 행 단위로 대조하므로 수치 라이브러리를 맞춤
+constraint-dependencies = ["numpy==2.4.4", "pandas==3.0.5", "duckdb==1.5.5", "pyarrow==25.0.0", "scipy==1.17.1"]
+
+[tool.uv.sources]
+vts = { path = "../vts", editable = true }   # 옆 저장소 vts 를 그대로 import (모델·피처 정의·판정 부품, 읽기만)
+torch = { index = "pytorch" }                 # vts 와 같은 CUDA 12.1 빌드
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu121"
