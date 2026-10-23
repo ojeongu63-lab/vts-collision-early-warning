@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11, <3.13"
 dependencies = [
     "confluent-kafka>=2.15.1",
+    "pyais>=3.3.1",
     "vts",
 ]
 
@@ -15,7 +16,8 @@ build-backend = "uv_build"
 
 [tool.uv]
 # vts 잠금(uv.lock)과 같은 버전 — 판정기 결과를 vts.stream 과 행 단위로 대조하므로 수치 라이브러리를 맞춤
-constraint-dependencies = ["numpy==2.4.4", "pandas==3.0.5", "duckdb==1.5.5", "pyarrow==25.0.0", "scipy==1.17.1"]
+constraint-dependencies = ["numpy==2.4.4", "pandas==3.0.5", "duckdb==1.5.5", "pyarrow==25.0.0", "scipy==1.17.1",
+                           "pyais==3.3.1"]   # vts-test 의 해독(data/ais_parsed)과 같은 판
 
 [tool.uv.sources]
 vts = { path = "../vts", editable = true }   # 옆 저장소 vts 를 그대로 import (모델·피처 정의·판정 부품, 읽기만)

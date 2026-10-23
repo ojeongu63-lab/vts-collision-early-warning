@@ -17,37 +17,12 @@ from __future__ import annotations
 
 import argparse
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from confluent_kafka import Producer
 
-KST = timezone(timedelta(hours=9))   # 원문 시각은 시간대 표시 없는 KST
-DATA_DIR = Path(__file__).resolve().parent.parent / 'vts-test' / 'test_data'   # 원문은 옆 저장소 vts-test 의 test_data (git 제외, 6.3GB)
-
-
-def parse(line: bytes):
-    """원문 한 줄 → (수신 시각 epoch ms, 수신기 주소, NMEA 문장). 형식이 다르면 None."""
-    line = line.rstrip(b'\r\n')
-    if not line.startswith(b'['):
-        return None
-    k1 = line.find(b'] [')
-    k2 = line.find(b'] ', k1 + 3)
-    if k1 < 0 or k2 < 0:
-        return None
-    rx = datetime.strptime(line[1:k1].decode(), '%Y-%m-%d %H:%M:%S.%f').replace(tzinfo=KST)
-    return int(rx.timestamp() * 1000), line[k1 + 3:k2], line[k2 + 2:]
-
-
-def files_for(data_dir: Path, start: datetime, end: datetime) -> list[Path]:
-    """[start, end) 를 덮는 시 단위 파일(YYYYMMDDHH00.data)들 — 없는 시각(결손)은 건너뜀."""
-    out, h = [], start.replace(minute=0, second=0, microsecond=0)
-    while h < end:
-        f = data_dir / f'{h:%Y%m%d%H}00.data'
-        if f.exists():
-            out.append(f)
-        h += timedelta(hours=1)
-    return out
+from vts_realtime.raw import DATA_DIR, KST, files_for, parse   # 원문 줄 해석은 파일 해독과 같은 함수 하나
 
 
 def main() -> int:

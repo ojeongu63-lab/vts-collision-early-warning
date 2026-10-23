@@ -1,4 +1,4 @@
-"""판정 표 두 개를 행 단위로 대조 — 같은 창을 vts.stream(기준)과 판정기(engine)로 돌린 결과가 같은가.
+"""판정 표 두 개를 행 단위로 대조 — 같은 창을 두 길(예: vts.stream 과 판정기, parquet 입력과 원문 입력)로 돌린 결과가 같은가.
 
 키 (ep, ship_a, ship_b) 로 맞춘 뒤 판정 열을 하나씩 비교합니다. 실수 열은 값이 정확히 같은지(NaN 끼리는 같음으로)
 보고, 다르면 최대 차이를 냅니다. 라벨 주석(sid·y)은 판정이 아니라서 비교하지 않습니다.
@@ -47,7 +47,7 @@ def main() -> int:
         nd = int((~same).sum()); n_diff += nd
         print(f"{c:<14}{nd:>10,}   {dmax:g}")
     ok = only_a == 0 and only_b == 0 and n_diff == 0
-    print("\n결과: " + ("완전히 같음 — 판정기를 떼어 내면서 계산이 바뀌지 않았습니다" if ok else "차이 있음 — 위 표의 열부터 확인"))
+    print("\n결과: " + ("완전히 같음 — 두 판정 표의 판정이 행 단위로 같습니다" if ok else "차이 있음 — 위 표의 열부터 확인"))
     return 0 if ok else 1
 
 

@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import argparse
-import sys
 import time
 from collections import Counter
 from datetime import datetime
@@ -25,8 +24,7 @@ from pathlib import Path
 
 from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from replay_producer import DATA_DIR, KST, parse  # noqa: E402  원문 줄 해석은 재생기와 같은 함수
+from vts_realtime.raw import DATA_DIR, KST, parse   # 원문 줄 해석은 재생기와 같은 함수
 
 
 def main() -> int:
