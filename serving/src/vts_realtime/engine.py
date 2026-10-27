@@ -8,6 +8,12 @@ vts.stream.run() 에서 ② 판정 부분(ingest + 틱 루프)만 떼어 낸 것
 
 부르는 쪽의 약속: tick(t) 전에 수신 시각 ≤ t 인 메시지를 모두 push 하고, 그보다 늦은 것은 push 하지 않습니다.
 모델·피처 정의·쌍 찾기·해안선은 vts 의 것을 그대로 가져다 씁니다(읽기만).
+
+제원 — 판정 후보의 조건(양쪽 길이·폭, 관제대상 포함)과 정적 피처(길이·폭)에 씁니다. 두 방식:
+    고정 표   specs_path 를 줌. 시작할 때 제원표를 한 번 읽고 끝까지 그대로 (vts.stream 과 같음 — 대조용)
+    실시간    specs_path=None. push(..., loa=, beam=, target=) 로 정제 행에 붙어 온 '그 시점까지 받은 제원'을 받아
+              배별 값을 갱신하고, 틱마다 지금 아는 값으로 판정합니다. 위치가 걸러져도(늦음·점프) 제원은 갱신합니다.
+              바뀐 내용은 spec_log 에 (수신 시각, 배, 길이, 폭, 관제대상) 으로 남습니다.
 """
 
 from __future__ import annotations
@@ -32,7 +38,7 @@ SHIP_COLS = ["ep", "code", "lat", "lon", "cog", "sog", "age"]   # 틱별 선박 
 
 
 class Engine:
-    def __init__(self, model_dir: Path, spec: dict, specs_path: Path, *, tick: int = 3,
+    def __init__(self, model_dir: Path, spec: dict, specs_path: Path | None, *, tick: int = 3,
                  mov_hold: float = MOV_HOLD, land_every: int = 5, amp: bool = True):
         if spec.get("label_mode") != "actual":
             raise ValueError("실제 근접 사건 학습셋 spec 이 아닙니다")
@@ -42,9 +48,14 @@ class Engine:
         self.dev = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = Model(Path(model_dir), spec, self.dev, amp)
         # 제원 — 관제대상 판정(scope)과 길이·폭 피처. 양쪽 다 있어야 판정합니다
-        self.specs = load_specs(Path(specs_path))
-        sp = pd.read_parquet(specs_path, columns=["ship_code", "loa", "beam"])
-        self.LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); self.BEAM = dict(zip(sp.ship_code, sp.beam.astype(float)))
+        self.live = specs_path is None
+        if self.live:                                 # 실시간: push 로 받은 값만 — 모르는 배는 키가 없음
+            self.specs = None; self.LOA, self.BEAM, self.TGT = {}, {}, set()
+            self.spec_log = []                        # (ep, code, loa, beam, target) — 값이 바뀔 때마다
+        else:                                         # 고정 표
+            self.specs = load_specs(Path(specs_path))
+            sp = pd.read_parquet(specs_path, columns=["ship_code", "loa", "beam"])
+            self.LOA = dict(zip(sp.ship_code, sp.loa.astype(float))); self.BEAM = dict(zip(sp.ship_code, sp.beam.astype(float)))
         # ① 수신 상태
         self.ship = {}        # code -> dict(ep, lat, lon, sog, cog, mov)   mov = 마지막으로 이동 중(sog>1kt · COG 유효)이었던 수신 시각
         self.rej = {"jump": 0, "sog": 0, "cog": 0, "late": 0}
@@ -55,8 +66,12 @@ class Engine:
         self.n_act = self.n_cand = 0                  # 마지막 틱의 활성 선박 수 · 8nm 쌍 수 (진행 표시용)
         self.n_pred_ticks = self.n_scored = 0
 
-    def push(self, code: str, ep: int, lat: float, lon: float, sog: float, cog: float) -> None:
-        """메시지 하나 — sog kt, cog 도(측정불가는 NaN), ep 정수 초."""
+    def push(self, code: str, ep: int, lat: float, lon: float, sog: float, cog: float,
+             loa: float | None = None, beam: float | None = None, target: bool | None = None) -> None:
+        """메시지 하나 — sog kt, cog 도(측정불가는 NaN), ep 정수 초.
+        loa·beam·target 은 실시간 제원 방식에서만 씀(그 시점까지 받은 제원, 모르면 None). 고정 표 방식이면 무시."""
+        if self.live:
+            self._spec(code, ep, loa, beam, bool(target))
         s = self.ship.get(code)
         if s is not None:
             if ep < s["ep"]:
@@ -74,6 +89,26 @@ class Engine:
         if sog > SOG_MOVING and not np.isnan(cog):
             mov = ep                                      # 이동 중 — 정지 유예 시계 재시작
         self.ship[code] = {"ep": ep, "lat": lat, "lon": lon, "sog": sog, "cog": cog, "mov": mov}
+
+    def _spec(self, code: str, ep: int, loa, beam, target: bool) -> None:
+        """실시간 제원 갱신 — 바뀐 경우에만 기록. 누적기는 한 번 정한 길이·폭을 지우지 않으므로 None 은 '아직 모름'."""
+        old = (self.LOA.get(code), self.BEAM.get(code), code in self.TGT)
+        new = (float(loa) if loa is not None else old[0], float(beam) if beam is not None else old[1], target)
+        if new == old:
+            return
+        if new[0] is not None:
+            self.LOA[code], self.BEAM[code] = new[0], new[1]
+        if target:
+            self.TGT.add(code)
+        else:
+            self.TGT.discard(code)
+        self.spec_log.append((ep, code, new[0], new[1], target))
+
+    def _scope(self, key) -> bool:
+        """관제대상이 한 척 이상 낀 쌍인가 — 고정 표는 쌍이 처음 생길 때 정한 값, 실시간은 지금 아는 값."""
+        if self.live:
+            return key[0] in self.TGT or key[1] in self.TGT
+        return self.scope_cache[key]
 
     def tick(self, t: int, record: bool = True, ships: bool = False) -> tuple[list, list]:
         """t 까지 push 된 것으로 판정 → (판정 행 [ROW_COLS], 선박 행 [SHIP_COLS]).
@@ -122,22 +157,23 @@ class Engine:
             p = self.pairs.get(key)
             if p is None:
                 p = self.pairs[key] = Pair(len(self.pairs), ring_n)
-                self.scope_cache[key] = is_target(key[0], self.specs) or is_target(key[1], self.specs)
+                if not self.live:
+                    self.scope_cache[key] = is_target(key[0], self.specs) or is_target(key[1], self.specs)
             if p.slot[ri] != slot or dist < p.dist[ri]:
                 p.ring[ri] = rowv[q]; p.slot[ri] = slot; p.dist[ri] = dist
             if record and r["rng_nm"][q] < R_SESSION_NM and k - p.land_k >= self.land_every:
                 p.land = self.coast.cross(x[i[q]], y[i[q]], x[j[q]], y[j[q]]); p.land_k = k
-            cand.append((q, p, key))
+            cand.append((q, p, key, self._scope(key)))
         self.n_cand = len(cand)
         if not record:
             return rows, ship_rows
         # 판정 후보: 6nm 안 + 양쪽 제원 + 관제대상 포함 + 이력 min_fill 이상 → 방향 둘(a 기준·b 기준)을 모델로
         want = np.arange(slot - T + 1, slot + 1)
         seqs, stats, meta, fills = [], [], [], {}
-        for q, p, key in cand:
+        for q, p, key, scope in cand:
             if r["rng_nm"][q] >= R_SESSION_NM: continue
             la_, lb_ = self.LOA.get(key[0], np.nan), self.LOA.get(key[1], np.nan)
-            if np.isnan(la_) or np.isnan(lb_) or not self.scope_cache[key]: continue
+            if np.isnan(la_) or np.isnan(lb_) or not scope: continue
             rid = want % ring_n
             present = (p.slot[rid] == want)
             fills[q] = float(present.mean())
@@ -156,10 +192,10 @@ class Engine:
             for n_, (q, d) in enumerate(meta):
                 pred[(q, d)] = (float(sc[n_]), int(np.searchsorted(self.model.th, sc[n_])))
         # 판정 행 — 6nm 안의 모든 쌍 (판정 안 한 쌍은 r = NaN, g = -1). 출력은 해사 단위(kt)
-        for q, p, key in cand:
+        for q, p, key, scope in cand:
             if r["rng_nm"][q] >= R_SESSION_NM: continue
             p0 = pred.get((q, 0), (np.nan, -1)); p1 = pred.get((q, 1), (np.nan, -1))
             rows.append((t, key[0], key[1], p0[0], p1[0], p0[1], p1[1],
-                         float(r["dcpa_nm"][q]), float(r["tcpa_raw"][q]), float(r["rng_nm"][q]), int(p.land), int(self.scope_cache[key]),
+                         float(r["dcpa_nm"][q]), float(r["tcpa_raw"][q]), float(r["rng_nm"][q]), int(p.land), int(scope),
                          fills.get(q, np.nan), float(r["range_rate"][q]) / KT, float(r["rel_speed"][q]) / KT))
         return rows, ship_rows

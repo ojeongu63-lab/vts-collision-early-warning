@@ -29,7 +29,7 @@ ais.raw 뒤에 해독 서비스(7번, 2026-10-27 완료)와 판정 서비스(다
 | `src/vts_realtime/raw.py` | 원문 줄 해석 — `[수신 시각] [수신기] !AIVDM...` → (수신 시각 epoch ms, 수신기, NMEA 문장). 재생기·확인기·파일 해독이 같이 씀 |
 | `src/vts_realtime/ais.py` | 해독기 — NMEA 문장 하나 → 위치 메시지(거르기 + 학습 해상도로 정규화). 파일·Kafka 가 같이 씀 |
 | `src/vts_realtime/driver.py` | 틱 구동기 — 메시지 시각으로 판정기의 틱을 돌림(벽시계를 보지 않음) |
-| `src/vts_realtime/engine.py` | 판정기 — 위치 메시지를 하나씩 받고(`push`) 3초마다 판정(`tick`). 파일·Kafka 를 모름 |
+| `src/vts_realtime/engine.py` | 판정기 — 위치 메시지를 하나씩 받고(`push`) 3초마다 판정(`tick`). 파일·Kafka 를 모름. 제원은 정제 행에 붙어 온 '그 시점까지 받은 제원'(원문 입력) 또는 고정 제원표(6열 세션 입력) |
 | `src/vts_realtime/run_file.py` | 파일 실행기 — 세션 parquet 또는 원문 → 판정기 → 판정 표 (`vts.stream` 과 같은 형식) |
 | `src/vts_realtime/compare_tables.py` | 판정 표 두 개를 행 단위로 대조 |
 | `src/vts_realtime/check_decode.py` | 해독기가 만든 위치 메시지를 vts-test 의 세션 parquet(옛 방식)과 대조 |
@@ -38,6 +38,7 @@ ais.raw 뒤에 해독 서비스(7번, 2026-10-27 완료)와 판정 서비스(다
 | `src/vts_realtime/refine.py` | 정제기 — 해독기 + 제원 누적기. 원문 한 줄 → 정제 행(위치 + 그 시점 제원), 정제 행 JSON 형식 |
 | `decode_service.py` | 해독 서비스 — `ais.raw` 를 읽어 정제하고 `ais.position` 에 넣음. 상태 파일로 재시작 복구, 중복 없이 이어 감 |
 | `verify_position.py` | `ais.position` 을 같은 원문의 파일 정제 결과와 한 건씩 대조 (검사 10개) |
+| `src/vts_realtime/check_live_specs.py` | '그 시점까지 받은 제원' 판정 표가 고정 제원표 판정과 어디서·왜 다른지 따짐 (차이가 모두 그때 아직 몰랐던 제원 때문인지) |
 
 ## 실행
 
@@ -92,6 +93,14 @@ python decode_service.py --seed out/static/counts --seed-before 20260108   # 계
 python decode_service.py --idle-exit 5                                     # 시험용: 5초 동안 새 메시지가 없으면 끝냄 (상태 파일에서 이어 감)
 python verify_position.py --seed out/static/counts --seed-before 20260108  # 서비스와 같은 시작 제원으로 정답을 만들어 대조
 #    처음부터 다시: 정제 토픽을 지우고 다시 만든 뒤 out/decode/state.json 삭제 (상태 파일 없이 토픽에 행이 있으면 서비스가 시작을 거부)
+
+# 8) 판정기의 실시간 제원 — 원문 입력은 기본이 '그 시점까지 받은 제원' (시작 제원 = out/static/counts 의 창 시작 날짜 이전)
+python -m vts_realtime.run_file --source raw --session session_16 --start "2026-01-08 00:00" --hours 24 --out-dir out/day --tag _live
+#    비교 기준: 같은 창을 기간 끝 고정 제원표로 → 두 판정 표의 차이가 모두 '그때 아직 몰랐던 제원' 때문인지 확인
+python -m vts_realtime.run_file --source raw --session session_16 --start "2026-01-08 00:00" --hours 24 --out-dir out/day --tag _fixed \
+    --specs ../vts-test/data/static/ship_specs_aisonly.parquet
+python -m vts_realtime.check_live_specs --live out/day/stream_session_16_3s_live.parquet --log out/day/specs_session_16_3s_live.parquet \
+    --fixed out/day/stream_session_16_3s_fixed.parquet --specs ../vts-test/data/static/ship_specs_aisonly.parquet
 
 # 손으로 보기
 $K/kafka-get-offsets.sh $B --topic ais.raw --time -2         # 가장 이른 오프셋 (-1 이면 끝)
@@ -289,6 +298,26 @@ AIS 는 위치(1·2·3·18·19형)와 제원(5·24·19형)이 다른 메시지�
 **왜** — 판정 서비스는 해독·제원을 몰라도 되고, 나중에 기관이 진짜 통합물표정보를 주더라도 그 변환기가 같은 정제 토픽에 쓰면
 판정 서비스는 고칠 필요가 없습니다.
 
+### 8. 판정기의 실시간 제원 (`engine.py` · `driver.py` · `run_file.py`)
+
+**역할** — 판정기가 정제 행에 붙어 온 **그 시점까지 받은 제원**(길이·폭·관제대상)으로 판정합니다. 실시간에서는 앞으로 받을 정적 메시지를
+미리 알 수 없으므로, 기간 전체로 미리 만든 제원표를 처음부터 쓰면 실제보다 유리한 조건이 됩니다.
+
+**원리**
+1. **제원이 닿는 곳은 두 군데뿐** — 판정 후보 조건(양쪽 길이·폭이 있고 관제대상이 한 척 이상)과 정적 피처(길이·폭). 쌍 찾기·10초 이력·DCPA 등은 제원과 무관합니다.
+2. **받는 법** — `push(..., loa, beam, target)`. 판정기는 배별 길이·폭·관제대상을 들고 있다가 정제 행이 오면 갱신하고, 틱마다 지금 아는 값으로 판정합니다.
+   관제대상 여부는 쌍마다 한 번 정해 두지 않고 틱마다 지금 값으로 봅니다(예전 고정 표 방식은 쌍이 처음 생길 때 한 번 정함).
+   위치가 걸러져도(늦음·점프) 제원은 갱신하고, 값이 바뀔 때마다 `spec_log` 에 남겨 판정 표 옆에 `specs_*.parquet` 로 저장합니다.
+3. **시작 제원** — `run_file` 은 `out/static/counts` 중 창 시작 날짜 이전 개수로 시작하고, 창이 그날 0시 뒤에 시작하면 0시부터 원문을 읽어
+   그 사이 정적 정보를 쌓습니다(위치는 리드 구간부터만 판정기에 넣음). 시작 제원에 이미 들어 있는 날의 정적 정보는 다시 받아도 두 번 세지 않습니다.
+4. **고정 제원표 방식** — 6열 세션 parquet(공식 세션)에는 정적 정보가 없으므로 그쪽은 고정 표(`--specs`)를 씁니다.
+   원문 입력에서 `--specs` 를 주면 고정 표로 판정하는데, 이건 실시간 제원과의 차이를 재는 **비교 기준**으로만 씁니다.
+
+**확인 방법** (`check_live_specs`) — 같은 창을 실시간 제원과 기간 끝 고정 제원표로 각각 판정해 비교합니다.
+그 틱에 판정기가 알던 두 배의 제원이 고정 표와 같은 행은 판정까지 같아야 하고, 달라진 행은 모두 그때 아직 몰랐거나 다르게 알던 행이어야 합니다.
+점수는 모델을 반정밀도로 틱마다 한 묶음으로 계산하므로, 판정하는 쌍 수가 다르면 같은 입력이라도 끝자리가 달라질 수 있어
+반정밀도 간격 2칸 안이면서 등급이 같으면 수치 오차로 셉니다.
+
 ## 시험 결과
 
 ### 1~4. Kafka 수집·재생·확인 (2026-10-22)
@@ -427,6 +456,4 @@ parquet 길은 속력 결측 10건을 판정기가 거르고(원문 길은 해�
    정제 행을 `refine.from_value` 로 읽어 틱 구동기·판정기에 넣고, 경보 토픽에 낼 내용(매 틱 전체 쌍 / 등급이 바뀐 쌍)을 정함.
    하루를 Kafka 로 재생해 파일 길과 판정이 같은지 대조하고, 실제 속도로 지연·LAG·재시작 복구를 확인
 3. **화면** — 실시간 경보 화면(여기) / 정답과 겹쳐 보는 사후 검토 화면(vts-test)
-4. **실시간 제원** — 누적기와 정제 행에 붙이는 것까지 완료(7번). 남은 것은 판정기 쪽: 지금 판정기는 시작할 때 고정 제원표를 한 번 읽고
-   관제대상 여부를 쌍마다 한 번 계산해 계속 보관하므로, 정제 행의 제원으로 배별 길이·폭·관제대상을 갱신하고 값이 바뀐 배가 낀 쌍을 다시 계산하게 해야 함.
-   고정 제원표 방식은 `vts.stream` 과의 대조용으로 남김
+4. **실시간 제원** — 완료(7·8번). 누적기 → 정제 행 → 판정기까지 '그 시점까지 받은 제원'으로 판정

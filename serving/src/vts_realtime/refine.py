@@ -82,7 +82,8 @@ class Refiner:
         self.dec = Decoder()
         self.specs = ShipSpecs()
         self.type = {}            # code -> 지금 고른 AIS 선종 코드 (ShipSpecs 는 국문 낱말로 관제대상만 정하므로 코드는 따로 보관)
-        self.n_static = self.n_rows = 0
+        self.static_from = None   # 이 시각(vts 규약 초)보다 이른 정적 정보는 쌓지 않음 — seed 로 이미 더한 날짜를 다시 읽을 때 두 번 세지 않게
+        self.n_static = self.n_static_seeded = self.n_rows = 0
 
     @property
     def stat(self):
@@ -92,6 +93,8 @@ class Refiner:
         out = []
         for m in self.dec.feed(ts_ms, sentence, rcv):          # 19형은 정적 → 위치 순서로 나오므로 그 메시지의 제원이 바로 붙음
             if isinstance(m, Static):
+                if self.static_from is not None and m.ep < self.static_from:
+                    self.n_static_seeded += 1; continue         # 시작 제원(seed)에 이미 들어 있는 날의 메시지
                 self.specs.update(m); self.n_static += 1
                 self.type[m.code] = self.specs._pick(m.code)[3]
             elif isinstance(m, Position):
@@ -111,6 +114,7 @@ class Refiner:
         return {"version": STATE_VERSION,
                 "counts": c.astype({"msg_type": int, "value": int, "n": int}).values.tolist(),
                 "last": {str(k): int(v) for k, v in self.dec.last.items()},
+                "static_from": self.static_from,
                 "stat": dict(self.dec.stat), "n_static": self.n_static, "n_rows": self.n_rows}
 
     def load_state(self, d: dict) -> None:
@@ -118,14 +122,17 @@ class Refiner:
             raise ValueError(f"상태 형식이 다릅니다: {d.get('version')} (기대 {STATE_VERSION})")
         self._add_counts(pd.DataFrame(d["counts"], columns=["code", "msg_type", "kind", "value", "n"]))
         self.dec.last = {int(k): v for k, v in d["last"].items()}
+        self.static_from = d.get("static_from")
         self.dec.stat.update(d.get("stat", {}))
         self.n_static, self.n_rows = d.get("n_static", 0), d.get("n_rows", 0)
 
     def seed(self, counts_dir: Path, before: str) -> int:
-        """counts_dir/YYYYMMDD.parquet 중 before(YYYYMMDD) 보다 이른 날짜를 더함 — 더한 날짜 수."""
+        """counts_dir/YYYYMMDD.parquet 중 before(YYYYMMDD) 보다 이른 날짜를 더함 — 더한 날짜 수.
+        그 뒤로는 before 0시보다 이른 정적 정보를 다시 받아도 쌓지 않습니다(이미 더했으므로)."""
         files = sorted(f for f in Path(counts_dir).glob("*.parquet") if f.stem < before)
         for f in files:
             self._add_counts(pd.read_parquet(f))
+        self.static_from = int(pd.Timestamp(before).timestamp())     # vts 규약: KST 0시를 UTC 처럼 읽은 epoch 초
         return len(files)
 
     def _add_counts(self, df: pd.DataFrame) -> None:
