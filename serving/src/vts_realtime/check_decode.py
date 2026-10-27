@@ -20,7 +20,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from vts_realtime.ais import Decoder
+from vts_realtime.ais import Decoder, Position
 from vts_realtime.raw import DATA_DIR, KST, files_for, read_lines
 
 COLS = ["lat", "lon", "sog", "cog"]
@@ -41,15 +41,15 @@ def main() -> int:
     # 새 방식 — 원문 줄을 차례로 Decoder 에. 앞뒤 한 시간 파일을 더 읽어 경계의 같은 초 중복까지 같은 조건으로
     files = files_for(Path(a.data_dir), start.replace(tzinfo=KST) - timedelta(hours=1), end.replace(tzinfo=KST) + timedelta(hours=1))
     dec = Decoder(); rows = []; t0 = time.time()
-    for ts_ms, _rcv, sentence, _src in read_lines(files):
-        p = dec.feed(ts_ms, sentence)
-        if p is not None and ep0 <= p.ep < ep1:
-            rows.append((p.code, p.ep, p.lat, p.lon, p.sog, p.cog))
+    for ts_ms, rcv, sentence, _src in read_lines(files):
+        for p in dec.feed(ts_ms, sentence, rcv):
+            if isinstance(p, Position) and ep0 <= p.ep < ep1:
+                rows.append((p.code, p.ep, p.lat, p.lon, p.sog, p.cog))
     el = time.time() - t0
     A = pd.DataFrame(rows, columns=["code", "ep"] + COLS)
     n_sent = dec.stat["문장"]
     print(f"새 방식: 원문 파일 {len(files)}개 · 문장 {n_sent:,} → 위치 {len(A):,} (창 안)  {el:.0f}s (초당 {n_sent/el:,.0f}문장)")
-    print("  거른 것: " + " · ".join(f"{k} {v:,}" for k, v in dec.stat.most_common() if k not in ("문장", "위치")))
+    print("  거른 것: " + " · ".join(f"{k} {v:,}" for k, v in dec.stat.most_common() if k not in ("문장", "위치", "정적")))
 
     # 옛 방식 — 세션 parquet 을 run_file 과 같은 조건으로 읽고 결측 표기를 NaN 으로
     src = Path(a.sessions_root) / a.session

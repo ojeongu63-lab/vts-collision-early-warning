@@ -29,7 +29,7 @@ import pyarrow.parquet as pq
 
 from vts.stream import COG_SENTINEL, FLUSH_TICKS, MOV_HOLD, ROW_SCHEMA, SHIP_SCHEMA
 from vts.stream import ROOT as VTS
-from vts_realtime.ais import Decoder
+from vts_realtime.ais import Decoder, Position
 from vts_realtime.driver import Driver
 from vts_realtime.engine import Engine
 from vts_realtime.raw import DATA_DIR, files_for, read_lines
@@ -142,12 +142,12 @@ def main() -> int:
             raise SystemExit(f"[error] {a.raw_dir} 에 그 시간의 원문 파일이 없습니다")
         print(f"원문 파일 {len(files)}개 ({files[0].name} ~ {files[-1].name}), {a.start} −{a.lead_min}분 ~ +{a.hours}h", flush=True)
         dec = Decoder()
-        for ts_ms, _rcv, sentence, _src in read_lines(files):
-            p = dec.feed(ts_ms, sentence)
-            if p is not None and lead <= p.ep < ep1:
-                drv.feed(p.code, p.ep, p.lat, p.lon, p.sog, p.cog)
+        for ts_ms, rcv, sentence, _src in read_lines(files):
+            for p in dec.feed(ts_ms, sentence, rcv):
+                if isinstance(p, Position) and lead <= p.ep < ep1:
+                    drv.feed(p.code, p.ep, p.lat, p.lon, p.sog, p.cog)
         print(f"해독: 문장 {dec.stat['문장']:,} → 위치 {dec.stat['위치']:,} (창 안 {drv.n_msg:,})  거른 것 "
-              + " · ".join(f"{k} {v:,}" for k, v in dec.stat.most_common() if k not in ("문장", "위치")), flush=True)
+              + " · ".join(f"{k} {v:,}" for k, v in dec.stat.most_common() if k not in ("문장", "위치", "정적")), flush=True)
     drv.close()
 
     flush(); writer.close()
