@@ -4,3 +4,25 @@ __pycache__/
 .pytest_cache/
 # 공개 전 검사용 숨길 낱말 목록 — 올리지 않음 (tests/test_privacy.py 가 읽음)
 .private_words
+
+# 데이터·모델·그림은 어디에 생기든 올리지 않는다 — 기관 데이터에서 나온 것이므로. 케이스 스터디 캡처만 예외
+*.parquet
+*.npz
+*.npy
+*.pt
+*.pth
+*.pkl
+*.xlsx
+*.csv
+*.zip
+*.gz
+*.data
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.webp
+!case-study/shot_*.png
+# 실행 산출물(판정 표 등) — 어느 폴더에서 돌려도
+out/

@@ -41,7 +41,7 @@ models/
 preds/
 
 # 외부 원천·참조자료 (저장소 밖에서 관리)
-#   ship_mmsi/               선박 제원 원천 xlsx 14MB — ship_specs.py 입력 (통합 결과 data/static/ship_specs.parquet 은 버전관리)
+#   ship_mmsi/               선박 제원 원천 xlsx 14MB — ship_specs.py 입력 (통합 결과 data/static/ship_specs.parquet — 기관 데이터라 공개본에 없음)
 #   ship_backup/             G1110·SV10 명세서 PDF + SV 참조구현 소스 607MB — 2026-08-28 저장소 밖으로 옮김
 #   data/static/해양수산부*   해안선 등 SHP 원천 124MB — 캐시 재생성 때만 필요
 ship_mmsi/
