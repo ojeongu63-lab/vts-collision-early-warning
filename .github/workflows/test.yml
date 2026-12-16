@@ -19,4 +19,4 @@ jobs:
       - name: 공개 전 검사·사례 익명화 시험
         run: uv run --python 3.11 --no-project --with pytest pytest -q tests
       - name: 문법 확인
-        run: uv run --python 3.11 --no-project python -m compileall -q train serving eval case-study
+        run: uv run --python 3.11 --no-project python -m compileall -q train serving eval docs/case-study

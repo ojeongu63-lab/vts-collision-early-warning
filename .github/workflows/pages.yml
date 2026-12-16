@@ -1,11 +1,11 @@
 name: pages
 
-# 케이스 스터디(case-study/index.html)를 GitHub Pages 로 띄운다.
+# 케이스 스터디(docs/case-study/index.html)를 GitHub Pages 로 띄운다.
 # 저장소가 공개이고, 설정 → Pages 의 원천이 "GitHub Actions" 일 때 동작한다.
 on:
   push:
     branches: [main]
-    paths: ["case-study/**"]
+    paths: ["docs/case-study/**"]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,6 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: case-study
+          path: docs/case-study
       - id: deployment
         uses: actions/deploy-pages@v4

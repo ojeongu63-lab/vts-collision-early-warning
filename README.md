@@ -22,13 +22,13 @@
 | **3. 운영 구조로 옮겼다** | 판정기를 파일·Kafka 와 떼어 내 Kafka 해독·판정 서비스로. 원문 파일 판정과 **행 단위 대조**, 강제 종료 뒤 재시작 복구 | 판정 열 12개 다른 행 0 · 틱당 32~204ms (예산 3초) | [`serving/`](serving/README.md) |
 
 **[케이스 스터디 읽기 →](https://ojeongu63-lab.github.io/vts-collision-early-warning/)** — 전환점·진단·실패한 시도까지 담은 긴 글입니다.
-파일 하나짜리라 [`case-study/index.html`](case-study/index.html) 을 받아 브라우저로 열어도 됩니다.
+파일 하나짜리라 [`docs/case-study/index.html`](docs/case-study/index.html) 을 받아 브라우저로 열어도 됩니다.
 
-![관제 화면 — 운용 모드](case-study/shot_live.png)
+![관제 화면 — 운용 모드](docs/case-study/shot_live.png)
 
 *관제 화면(평가 콘솔) 운용 모드 — 그 시각까지 받은 메시지만으로 판정한 경보 쌍과 경보 목록. 공개용 캡처는 시연 모드로 찍어 선박 코드를 별칭(S001…)으로 바꾸고 날짜를 숨겼습니다.*
 
-![관제 화면 — 사후 검토 모드의 사례 집중 보기](case-study/shot_case.png)
+![관제 화면 — 사후 검토 모드의 사례 집중 보기](docs/case-study/shot_case.png)
 
 *사후 검토 모드 — 사례 항법으로 고른 경보 쌍을 두 척 집중 보기와 쌍 시계열(위험 점수 r · 거리 · 스트리밍 판정 띠)로 봅니다.*
 
@@ -57,7 +57,7 @@
 | [`docs/`](docs/README.md) | 기술 문서 1~8장(근거·성적·재현) + 9·10장(eval · serving) 목차 |
 | [`eval/`](eval/README.md) | 새 데이터 검증 — 원문 해독·제원표·채점 스크립트, 결과 원문 `results/` |
 | [`serving/`](serving/README.md) | Kafka 해독·판정 서비스 — 패키지 `vts_realtime`, `docker-compose.yml`, 대조 도구 |
-| [`case-study/`](case-study/) | 케이스 스터디 원본(`portfolio.html`)과 빌드(`build.py` → `index.html`), 사례 익명화(`anon.py`) |
+| [`docs/case-study/`](docs/case-study/) | 케이스 스터디 원본(`portfolio.html`)과 빌드(`build.py` → `index.html`), 사례 익명화(`anon.py`) |
 | [`tests/`](tests/) | 공개판 검사 — 올라가는 파일에 선박 식별자·내부 주소 꼴이 없는지, 사례 익명화. push 마다 GitHub Actions 로 |
 
 세 폴더는 uv 작업 공간 하나입니다(`uv.lock` 하나, Python 3.11). 저장소 루트에서 `uv sync`.

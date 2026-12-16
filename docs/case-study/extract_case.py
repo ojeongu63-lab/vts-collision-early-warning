@@ -4,8 +4,8 @@
 anon.anonymize_case 로 배를 알아볼 수 있는 값(선박코드·톤수·정확한 길이)과 사건 시각을 지운 뒤 씁니다.
 어느 사건인지(세션·두 배·시각)는 기관 데이터의 값이라 명령행으로만 받습니다.
 
-    python case-study/extract_case.py --session <세션> --a <배 A 코드> --b <배 B 코드> --tstar <사건 epoch> \
-        --label-a "예선 A" --label-b "화물선 B" --out case-study/case.json [--train-dir train]
+    python docs/case-study/extract_case.py --session <세션> --a <배 A 코드> --b <배 B 코드> --tstar <사건 epoch> \
+        --label-a "예선 A" --label-b "화물선 B" --out docs/case-study/case.json [--train-dir train]
 입력(train/ 기준): reports/stream/{stream,ships}_<세션>_3s_full.parquet, data/labels_actual/<세션>,
                   data/static/ship_specs.parquet, data/static/coast_segments.npz  — 모두 기관 데이터라 공개본에는 없음
 
@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE))
 from anon import anonymize_case  # noqa: E402
 from vts import geo  # noqa: E402
 
-ROOT = HERE.parent / "train"
+ROOT = HERE.parents[1] / "train"
 S = A = B = None
 TS = T0 = T1 = 0
 

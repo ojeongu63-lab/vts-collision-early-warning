@@ -4,7 +4,7 @@
 - 사설 IP·홈 폴더 경로·메일 주소 — 예시 주소는 문서용 192.0.2.x 만
 - 데이터 기간 안의 epoch 값, 선박 가명과 데이터 기간 날짜가 한 줄에 있는 것 — 특정 순간·조우를 가리켜
   위치와 함께 보면 실제 배를 되찾을 수 있다. 예시 시각은 데이터 밖의 가짜 값(2025-01-01 등)만
-- 데이터·모델 파일(.parquet·.pt·.npz …)과 그림 — 그림은 케이스 스터디 캡처(case-study/shot_*.png)만
+- 데이터·모델 파일(.parquet·.pt·.npz …)과 그림 — 그림은 케이스 스터디 캡처(docs/case-study/shot_*.png)만
 - 숨길 낱말(.private_words — 한 줄에 하나, git 에 올리지 않는 파일. 없으면 그 시험은 건너뜀)
 무거운 의존성 없이 돈다: uv run --no-project --with pytest pytest -q tests
 """
@@ -45,7 +45,7 @@ ALLOW = {
 }
 FORBIDDEN_EXT = (".pt", ".npz", ".npy", ".parquet", ".xlsx", ".csv", ".zip", ".data", ".pkl", ".pptx", ".pdf")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
-ALLOWED_IMAGE = re.compile(r"^case-study/shot_[a-z]+\.png$")
+ALLOWED_IMAGE = re.compile(r"^docs/case-study/shot_[a-z]+\.png$")
 
 
 def repo_files() -> list[str]:

@@ -23,6 +23,6 @@ __pycache__/
 *.gif
 *.svg
 *.webp
-!case-study/shot_*.png
+!docs/case-study/shot_*.png
 # 실행 산출물(판정 표 등) — 어느 폴더에서 돌려도
 out/

@@ -21,7 +21,7 @@ data/dataset_actual/*
 !data/dataset_actual/spec.json
 
 # 리포트 — 대용량 산출물(판정 표 parquet 등)은 무시.
-# 콘솔·검토 서버 코드, 실측 증빙 텍스트(공식 로그·평가·대조)는 버전관리 (케이스 스터디는 저장소 루트 case-study/)
+# 콘솔·검토 서버 코드, 실측 증빙 텍스트(공식 로그·평가·대조)는 버전관리 (케이스 스터디는 저장소 루트 docs/case-study/)
 # (콘솔 캐시·시나리오·검사 이미지는 제외)
 reports/*
 !reports/stream_console/
