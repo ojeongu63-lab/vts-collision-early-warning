@@ -59,7 +59,7 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 ## 문서
 
-**전 과정의 근거·성적·재현 방법은 [docs/](docs/README.md) 에 정리되어 있습니다.**
+**전 과정의 근거·성적·재현 방법은 [docs/](../docs/README.md) 에 정리되어 있습니다.**
 
 > docs/ 는 2026-08-28 현행 파이프라인(실제 근접 사건 라벨 · `tcn_B_actual` · 무릎 임계 · 스트리밍 판정·콘솔) 기준으로 갱신되어 있습니다.
 > LightGBM 베이스라인(`lgbm_B_actual`)과의 비교는 `reports/lgbm_vs_tcn_actual/`, 옛 라벨과의 대조는 `reports/actual/label_redefinition_compare.html`.
@@ -76,7 +76,7 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 | 전달받을 것 | 내용 | 필요한 단계 |
 |---|---|---|
-| `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](docs/1-data.md)) | 전처리~학습 전부. 판정만 볼 거면 한 세션이면 됨 |
+| `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](../docs/1-data.md)) | 전처리~학습 전부. 판정만 볼 거면 한 세션이면 됨 |
 | `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 xlsx (통합 결과는 저장소의 `data/static/ship_specs.parquet`) | `ship_specs` 재생성 때만 |
 | `data/static/해양수산부…` SHP | 해안선 등 원천 124MB (만들어 둔 캐시는 저장소에 포함) | 캐시 재생성 때만 |
 | `data/`(labels·dataset) · `preds/` · `reports/stream` 판정 표 | 라벨 1.6G · 학습셋 8.5G · 예측 · 판정 표 971M — 원본이 있으면 전부 재생성 가능 | 평가 · 임계 · 평가 콘솔 |
@@ -100,7 +100,7 @@ pkill -f "stream_console/server.py"; python reports/stream_console/server.py
 
 클론만으로 ①·② 전부 동작합니다 — 2026-08-31 새 클론 + 원본 세션 하나(session_14)로 판정 31초·라벨 6단계·콘솔
 기동까지 전 과정 검증. 라벨 없는 세션은 콘솔에 `라벨없음`(운용 화면 전용)으로 뜹니다. 화면 규칙·판정기 상세는
-[docs/8](docs/8-streaming.md).
+[docs/8](../docs/8-streaming.md).
 
 ### 단계별 전체 명령 (재현·재실험)
 

@@ -3,6 +3,10 @@
 2026-08-28 기준 **현행** 파이프라인의 기록입니다. 원본 트랙 스트림 → 전처리 → 실제 근접 사건 라벨 →
 TCN 학습 → 무릎 임계 → 3초 틱 스트리밍 판정 → 평가 콘솔까지. **모든 수치는 실측이며 파일 위치를 함께 적었습니다.**
 
+> 문서 속 경로(`src/…` · `reports/…` · `data/…` · `models/…`)는 학습 폴더 [`train/`](../train/) 기준입니다.
+> `data/`·`models/` 는 기관 데이터와 그것으로 학습한 가중치라 공개 저장소에는 없습니다.
+> 9·10장(2026-10월)은 새 데이터 검증과 운영 구조로, 각 폴더의 README 가 문서입니다.
+
 ---
 
 ## 한 문장 요약
@@ -49,6 +53,8 @@ Alarm 오경보 0.6~2.1/h — 누락의 대부분은 부산항 밖 해역에서 
 | 6 | [결과 · 한계](6-results.md) | 배치·스트리밍·관제범위 안 성적, 예고 시간 분석, 남은 과제 |
 | 7 | [입력 피처 명세](7-features.md) | 동적 18 · 정적 12 피처의 뜻·원천·단위·정규화 |
 | 8 | [스트리밍 판정과 콘솔](8-streaming.md) | 실시간 판정 규칙(수신·틱·정지 유예·육지 플래그), 배치 대조, 평가 콘솔(실시간 모드·시나리오), 콘솔 서버 내부(API 행 형식·캐시·시나리오 JSON) |
+| 9 | [새 데이터에서 검증 — `eval/`](../eval/README.md) | 처음 보는 부산 AIS 원문(NMEA)으로 재학습 없이 평가. 결과·해석·평가 밖 사건 ([실행 순서](../eval/scripts/README.md)) |
+| 10 | [운영 구조 — `serving/`](../serving/README.md) | Kafka 해독·판정 서비스, 원문 파일 판정과의 행 단위 대조, 재시작 복구, 지금 구성 vs 실무 구성 |
 
 옛 라벨(등속 투영 진입 τ)과의 항목별 대조·근거·성적은 `reports/actual/label_redefinition_compare.html` 에 있습니다.
 
@@ -91,7 +97,7 @@ Alarm 오경보 0.6~2.1/h — 누락의 대부분은 부산항 밖 해역에서 
 
 ---
 
-## 재현 (요약 — 전체 명령은 저장소 README)
+## 재현 (요약 — `train/` 에서, 전체 명령은 [train/README](../train/README.md))
 
 ```bash
 python -m vts.label                      # 8세션 라벨 (~2분)         → data/labels_actual
@@ -101,5 +107,5 @@ python -m vts.tcn --feat-set B --epochs 20 --select miss --ckpt-dir models/tcn_B
 python -m vts.threshold --pred preds/tcn_B_actual --fit-valid --knee --save-preds preds/tcn_B_actual_op
 python -m vts.evaluate --pred preds/tcn_B_actual_op --sessions session_4 session_7 session_11 session_15
 python -m vts.stream --session session_4 --tick 3 --ships --tag _full      # 스트리밍 판정 표 (세션 전체)
-python reports/stream_console/server.py                                    # 평가 콘솔 http://127.0.0.1:8766
+python reports/stream_console/server.py                                    # 평가 콘솔 http://127.0.0.1:8766 (#…&demo=1: 선박 별칭·날짜 숨김)
 ```
