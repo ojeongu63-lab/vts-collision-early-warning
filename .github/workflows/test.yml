@@ -1,0 +1,22 @@
+# CI — main 에 push 하거나 합치기 요청(PR)을 열면 GitHub Actions 가 돈다. PR 은 읽기 권한만 받는다.
+# 공개 전 검사(tests/)는 무거운 의존성(torch 등) 없이 돈다. 코드는 문법만 확인한다(데이터·모델 가중치가 공개본에 없어 실행 시험은 못 함).
+name: 시험
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+      - name: uv 준비
+        uses: astral-sh/setup-uv@v6
+      - name: 공개 전 검사·사례 익명화 시험
+        run: uv run --python 3.11 --no-project --with pytest pytest -q tests
+      - name: 문법 확인
+        run: uv run --python 3.11 --no-project python -m compileall -q train serving eval case-study
