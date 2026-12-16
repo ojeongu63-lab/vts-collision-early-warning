@@ -69,23 +69,26 @@ Warning 오경보에서 3~4%p 높았습니다(교차 평가 — 로그는 2026-0
 
 ## 실행
 
-**저장소에는 코드·문서에 더해 운용 모델(`models/tcn_B_actual`, 2.9MB) · 정적 캐시(`data/static`) ·
-라벨/학습셋 정의 스냅샷(`spec.json`) · 실측 증빙(`reports/actual` 등)이 포함되어 있습니다.**
-그래서 **클론 + 원본 세션 parquet 하나면 스트리밍 판정(`vts.stream`)까지 바로 실행됩니다.**
-대용량 원본·산출물만 git 밖입니다 — 전 과정을 재현하려면 아래를 전달받아 같은 위치에 두십시오.
+> **공개판 안내** — 원래 저장소에는 운용 모델(`models/tcn_B_actual`, 2.9MB) · 정적 캐시(`data/static`)가 함께 있어
+> 클론 + 원본 세션 parquet 하나면 스트리밍 판정(`vts.stream`)까지 바로 실행됐습니다. 공개본에서는 둘 다 기관 데이터와
+> 그것으로 학습한 가중치라 뺐으므로, 아래 명령은 그 파일과 원본 데이터가 있을 때의 사용법입니다.
+> 공개본에 남은 것은 코드 · 문서 · 라벨/학습셋 정의 스냅샷(`spec.json`) · 실측 증빙(`reports/actual` 등)입니다.
+> 해안선 등 지형 공공데이터를 받는 곳은 [저장소 README](../README.md#이-저장소에-없는-것) 에 있습니다.
+
+전 과정을 재현하려면 아래가 같은 위치에 있어야 합니다(모두 공개본에 없음).
 
 | 전달받을 것 | 내용 | 필요한 단계 |
 |---|---|---|
 | `data/session_N/*.parquet` | 원본 트랙 스트림 15세션, 1.7GB ([1 §1.3](../docs/1-data.md)) | 전처리~학습 전부. 판정만 볼 거면 한 세션이면 됨 |
-| `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 xlsx (통합 결과는 저장소의 `data/static/ship_specs.parquet`) | `ship_specs` 재생성 때만 |
-| `data/static/해양수산부…` SHP | 해안선 등 원천 124MB (만들어 둔 캐시는 저장소에 포함) | 캐시 재생성 때만 |
+| `ship_mmsi/매핑 테이블_ver_1.7·2.1.xlsx` | 선박 제원 원천 xlsx (통합 결과 `data/static/ship_specs.parquet`) | `ship_specs` 재생성 때만 |
+| `data/static/해양수산부…` SHP | 해안선 등 원천 124MB — 국립해양조사원 공공데이터, 캐시는 여기서 만듦 | 캐시 재생성 때만 |
 | `data/`(labels·dataset) · `preds/` · `reports/stream` 판정 표 | 라벨 1.6G · 학습셋 8.5G · 예측 · 판정 표 971M — 원본이 있으면 전부 재생성 가능 | 평가 · 임계 · 평가 콘솔 |
 
 ### 빠른 시작 — 원본 세션 parquet 하나로
 
 ```bash
 git clone <이 저장소 주소> && cd vts-collision-early-warning
-uv sync && source .venv/bin/activate         # Python 3.11~3.12 · GPU 권장 (cu121 torch 자동 설치)
+uv sync && source .venv/bin/activate && cd train   # 저장소 루트의 작업 공간 · Python 3.11 · GPU 권장 (cu121 torch 자동 설치)
 # 원본 parquet 를 data/session_16/ 처럼 둔다 — 폴더명은 session_ 으로 시작
 
 # ① 실사용(운용): 판정 → 관제 화면. 라벨·전처리 불필요
@@ -210,11 +213,11 @@ python -m vts.lgbm --feat-set B
 ## 개발 환경
 
 ```bash
-uv sync
+uv sync      # 저장소 루트에서 — train · eval · serving 이 한 작업 공간(.venv · uv.lock 하나)
 ```
 
-Python 3.11~3.12. 주요 의존성: duckdb, lightgbm, pandas, numpy, scipy, pyarrow,
-matplotlib, openpyxl, torch(`uv sync` 가 cu121 GPU 빌드를 받습니다 — `pyproject.toml` 의
+Python 3.11. 주요 의존성: duckdb, lightgbm, pandas, numpy, scipy, pyarrow,
+matplotlib, openpyxl, torch(`uv sync` 가 cu121 GPU 빌드를 받습니다 — 저장소 루트 `pyproject.toml` 의
 pytorch 인덱스).
 
 전처리·정규화·세션화는 **DuckDB(CPU)** 로, 페어링은 **scipy cKDTree + numpy(CPU)** 로,
