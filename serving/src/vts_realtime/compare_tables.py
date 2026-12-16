@@ -3,7 +3,7 @@
 키 (ep, ship_a, ship_b) 로 맞춘 뒤 판정 열을 하나씩 비교합니다. 실수 열은 값이 정확히 같은지(NaN 끼리는 같음으로)
 보고, 다르면 최대 차이를 냅니다. 라벨 주석(sid·y)은 판정이 아니라서 비교하지 않습니다.
 
-사용 (vts-realtime 루트에서):
+사용 (serving/ 에서):
     python -m vts_realtime.compare_tables out/vts_stream/stream_session_4_3s.parquet out/engine/stream_session_4_3s.parquet
 """
 

@@ -1,11 +1,11 @@
 """AIS 해독·정규화 — NMEA 문장 하나 → 판정기에 넣을 위치 메시지(Position) · 제원 누적기에 넣을 정적 정보(Static).
 
-파일 해독(vts-test)과 Kafka 해독 서비스가 같은 Decoder 를 씁니다. 입력은 Kafka 메시지와 같은 값 —
+파일 해독(eval)과 Kafka 해독 서비스가 같은 Decoder 를 씁니다. 입력은 Kafka 메시지와 같은 값 —
 수신 시각(epoch ms)과 NMEA 문장, 그리고 수신기(두 줄짜리 메시지의 조각 맞추기용, Kafka 의 key).
-해독은 pyais(3.3.1, vts-test 의 data/ais_parsed 와 같은 판)입니다.
+해독은 pyais(3.3.1, eval 의 data/ais_parsed 와 같은 판)입니다.
 feed() 는 메시지 하나에서 나온 것을 목록으로 돌려줍니다 — 보통 0~1개, 19형(B급 확장 보고)은 위치와 정적 정보 둘.
 
-거르는 것 (차례대로, 이유는 vts-test/scripts/README.md 의 pyais 대조 결과)
+거르는 것 (차례대로, 이유는 eval/scripts/README.md 의 pyais 대조 결과)
     형식 오류·체크섬 불일치          깨진 줄
     짝 없는 조각                      여러 줄 메시지의 조각이 순서대로 다 모이지 않음
     전부 0 페이로드                   체크섬은 맞지만 0형으로 해독되는 잡음

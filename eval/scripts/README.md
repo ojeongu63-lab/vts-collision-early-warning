@@ -1,19 +1,19 @@
 # 부산 AIS 원문(test_data) — 변환·기존 모델 평가 스크립트
 
 `test_data/*.data`(AIS NMEA 원문, 1시간 1파일 1,151개, 6.3GB)를 vts 원본과 같은 6열 parquet 세션으로 바꾸고,
-vts 와 같은 파이프라인(전처리 → 라벨 → 평가 표본 → 예측 → 평가)으로 운용 모델(`../vts/models/tcn_B_actual`, 재학습 없음)을 평가합니다.
-처음엔 vts 저장소의 `scripts/ais2026/` 에 있었고, 10-23 이 저장소로 옮긴 뒤 10-26 경로를 이 저장소 기준으로 고쳤습니다.
+vts 와 같은 파이프라인(전처리 → 라벨 → 평가 표본 → 예측 → 평가)으로 운용 모델(`../train/models/tcn_B_actual`, 재학습 없음)을 평가합니다.
+처음엔 학습 쪽(지금의 train/) `scripts/ais2026/` 에 있었고, 10-23 따로 떼어 낸 뒤 10-26 경로를 이 폴더 기준으로 고쳤습니다.
 
-- 모든 명령은 **vts-test 루트에서** 실행합니다. `.sh` 는 스스로 루트로 이동합니다.
-- 데이터·결과는 이 저장소(`data/`·`preds/`·`reports/`), 모델·코드·정적 자료(해안선 등)는 `../vts` 에서 읽기만 합니다.
-- `python -m vts.*` 는 기본 데이터 폴더가 `../vts/data` 입니다. **항상 `--data-dir data`** 를 붙여야 이 저장소의 데이터를 읽고 씁니다.
+- 모든 명령은 **eval/ 에서** 실행합니다. `.sh` 는 스스로 루트로 이동합니다.
+- 데이터·결과는 이 폴더(`data/`·`preds/`·`reports/`), 모델·코드·정적 자료(해안선 등)는 `../train` 에서 읽기만 합니다.
+- `python -m vts.*` 는 기본 데이터 폴더가 `../train/data` 입니다. **항상 `--data-dir data`** 를 붙여야 이 폴더의 데이터를 읽고 씁니다.
 - 제원은 test_data 의 AIS 정보(5·24·19형)만 씁니다. 매핑 테이블 등 외부 데이터는 쓰지 않습니다(10-23).
 - 로그·중간 산출물은 `data/_ais2026_work/`(git 제외)에 둡니다.
 
 ## 실행 순서
 
 ```bash
-PY=.venv/bin/python; D=scripts; W=data/_ais2026_work; mkdir -p $W
+PY=../.venv/bin/python; D=scripts; W=data/_ais2026_work; mkdir -p $W
 
 # 1) pyais 로 전 기간 해독 → data/ais_parsed/<묶음>/<날짜>.parquet (약 2분)
 #    뒤 단계는 pos_a·pos_b·pos_b19(위치)·static_a·static_b(제원) 묶음만 씀
@@ -65,7 +65,7 @@ for s in session_16 session_17; do $PY -I $D/merge_stream.py $W/stream_win repor
   vts 공식 15세션 합의 1.3배(session_16)·2.6배(session_17)라 조각으로 나눕니다.
   조우(sid)를 자르지 않고 나누므로 조각 결과의 합은 통째 실행과 같습니다.
 - `merge_chunks.py --delete` 는 합친 조각을 바로 지웁니다(`data/_ais2026_chunks` 는 실행 뒤 남지 않음).
-- `vts.stream` 과 평가 콘솔(`../vts/reports/stream_console/server.py`)의 `--data-dir`·`--specs`·`--labels-dir` 은 이 작업 때 추가한 옵션입니다.
+- `vts.stream` 과 평가 콘솔(`../train/reports/stream_console/server.py`)의 `--data-dir`·`--specs`·`--labels-dir` 은 이 작업 때 추가한 옵션입니다.
   다른 원천 세션은 제원표와 라벨 루트가 달라서, 콘솔도 `--specs data/static/ship_specs_aisonly.parquet --labels-dir data/labels_ais2026` 로 띄웁니다.
 - `parse_pyais.py` 결과(`data/ais_parsed`)는 열 이름·단위·결측값이 pyais 규약입니다(속력 102.3·위도 91·경도 181·선수방위 511·초 60 이 결측).
   날짜마다 열이 조금씩 다를 수 있어 DuckDB 로 읽을 때 `read_parquet('data/ais_parsed/pos_a/*.parquet', union_by_name=true)`.

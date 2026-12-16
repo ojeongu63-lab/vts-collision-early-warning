@@ -15,7 +15,7 @@
              --specs 를 주면 그 고정 제원표로 판정 — 실시간 제원과의 차이를 재는 비교용입니다.
     parquet  6열 세션에는 정적 정보가 없으므로 고정 제원표(--specs, 기본 vts 의 ship_specs.parquet)
 
-사용 (vts-realtime 루트에서):
+사용 (serving/ 에서):
     python -m vts_realtime.run_file --session session_4 --start "2024-02-09 09:00" --hours 1
     python -m vts_realtime.run_file --source raw --session session_16 --start "2026-01-08 09:00" --hours 1
 """

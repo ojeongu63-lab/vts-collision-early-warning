@@ -2,7 +2,7 @@
 
 vts 의 data/static/ship_specs.parquet(매핑 테이블로 만든 고정 표)와 같은 자리에 쓰는 '기간 전체' 고정 표입니다 —
 라벨(관제대상 판정)·평가 표본(길이·폭 피처, 제원 없는 쌍 제외)·콘솔 판정 표가 모두 이 표 하나를 씁니다.
-(vts-realtime 의 제원 누적기 specs.ShipSpecs 는 같은 규칙이라 기간 끝 상태가 이 표와 같습니다.)
+(serving 의 제원 누적기 specs.ShipSpecs 는 같은 규칙이라 기간 끝 상태가 이 표와 같습니다.)
 
 채우는 규칙 (pyais 해독 결과 static_a · static_b · pos_b19 에서)
     치수   길이 = 선수+선미, 폭 = 좌현+우현. 배별 최빈값. 5형 → 24형 B부 → 19형 순으로 앞 유형에 값이 있으면 그것만.
@@ -12,8 +12,8 @@ vts 의 data/static/ship_specs.parquet(매핑 테이블로 만든 고정 표)와
     총톤수 AIS 에 없으므로 비움 → 관제대상은 vts.label 의 '톤수 미상' 규칙(길이 48m 이상 또는 선종)으로 판정
 최빈값이 여럿이면 작은 값. pyais 는 잘린 페이로드를 0 으로 채워 해독하므로 필드가 있었는지는 n_bits 로 판단합니다.
 
-사용 (vts-test 루트에서):
-    .venv/bin/python -I scripts/build_specs_ais.py data/ais_parsed data/static/ship_specs_aisonly.parquet data/session_16 data/session_17
+사용 (eval/ 에서):
+    ../.venv/bin/python -I scripts/build_specs_ais.py data/ais_parsed data/static/ship_specs_aisonly.parquet data/session_16 data/session_17
 """
 import sys
 from pathlib import Path

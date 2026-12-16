@@ -5,7 +5,7 @@ vts.tcn --eval-only 는 검증셋을 다시 돌려 models/<ck>/thresholds.json·
 출력: OUT/<세션>.npy (운용 임계 [thresholds_op.json] 등급, int8), OUT/<세션>_raw.npy (원출력)
 
 사용: python -I scripts/predict_sessions.py VTS DATASET_DIR OUT_DIR SESSION...
-    VTS = 모델·코드가 있는 vts 저장소(보통 ../vts). 평가 표본·출력은 이 저장소 쪽 경로
+    VTS = 모델·코드가 있는 train/ (보통 ../train). 평가 표본·출력은 이 폴더 쪽 경로
 """
 import json
 import sys

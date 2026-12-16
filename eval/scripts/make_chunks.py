@@ -8,7 +8,7 @@
     CH/pairs/<세션>_cKK/<세션>_YYYYMMDD.parquet       시작 전날~끝 다음날 페어 파일만 링크 (완충지대 590초용)
 
 사용: python -I scripts/make_chunks.py REPO CH DAYS SESSION...
-    REPO = 라벨·격자·페어가 있는 이 저장소(vts-test, 보통 "$PWD")
+    REPO = 라벨·격자·페어가 있는 이 폴더(eval, 보통 "$PWD")
 """
 import shutil
 import sys

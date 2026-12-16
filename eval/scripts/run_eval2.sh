@@ -1,10 +1,10 @@
 #!/bin/bash
 # 조각 평가 표본 합치기 → 운용 모델 추론 → 기간별 평가 + 피처 분포 비교 (공식 산출물은 읽기만)
 set -e
-cd "$(dirname "$0")/.."  # 저장소 루트 (vts-test)
-PY=.venv/bin/python
+cd "$(dirname "$0")/.."  # eval/ 폴더
+PY=../.venv/bin/python
 D=scripts
-VTS=../vts            # 모델·코드·공식 평가 표본 (읽기만)
+VTS=../train            # 모델·코드·공식 평가 표본 (읽기만)
 W=data/_ais2026_work  # 로그·중간 산출물 (git 제외)
 mkdir -p $W
 CH=data/_ais2026_chunks/dataset

@@ -1,0 +1,30 @@
+# 저장소 전체를 하나의 uv workspace 로 묶습니다.
+#   train   — 데이터 정제·라벨·TCN 학습·스트리밍 판정기·평가 콘솔 (패키지 vts)
+#   eval    — 부산 AIS 원문(NMEA)으로 새 데이터 일반화 평가 (스크립트)
+#   serving — Kafka 해독·판정 서비스 (패키지 vts_realtime)
+# 루트에서 `uv sync` 한 번이면 세 폴더가 같은 가상환경·같은 잠금(uv.lock)을 씁니다.
+[project]
+name = "vts-collision-early-warning"
+version = "0.1.0"
+description = "부산항 VTS 선박 충돌위험 조기경보 — 학습·새 데이터 검증·실시간 운영 구조"
+requires-python = ">=3.11,<3.13"
+dependencies = ["vts", "vts-realtime"]   # eval 은 스크립트 모음이라 의존성만 (pyais·vts)
+
+[tool.uv]
+package = false
+# 판정기 결과를 행 단위로 대조하므로 수치 라이브러리 판을 고정 (serving 의 Kafka 판정 = train 의 파일 판정)
+constraint-dependencies = ["numpy==2.4.4", "pandas==3.0.5", "duckdb==1.5.5", "pyarrow==25.0.0", "scipy==1.17.1",
+                           "pyais==3.3.1", "confluent-kafka==2.16.0"]
+
+[tool.uv.workspace]
+members = ["train", "eval", "serving"]
+
+[tool.uv.sources]
+vts = { workspace = true }
+vts-realtime = { workspace = true }
+torch = { index = "pytorch" }   # CUDA 12.1 빌드
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true

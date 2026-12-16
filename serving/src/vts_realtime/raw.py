@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 KST = timezone(timedelta(hours=9))
-DATA_DIR = Path(__file__).resolve().parents[3] / "vts-test" / "test_data"   # 원문은 옆 저장소 vts-test 의 test_data (git 제외, 6.3GB)
+DATA_DIR = Path(__file__).resolve().parents[3] / "eval" / "test_data"   # 원문은 eval/test_data (기관 데이터라 저장소에 없음, 6.3GB)
 
 
 def parse(line: bytes):

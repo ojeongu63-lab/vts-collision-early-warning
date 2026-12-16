@@ -1,0 +1,6 @@
+__pycache__/
+*.py[oc]
+.venv/
+.pytest_cache/
+# 공개 전 검사용 숨길 낱말 목록 — 올리지 않음 (tests/test_privacy.py 가 읽음)
+.private_words

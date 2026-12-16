@@ -4,7 +4,7 @@
 작은 창으로 나눕니다. 원 조각 라벨은 CH/labels_split_done/ 으로 옮겨 실행기가 다시 집지 않게 합니다.
 
 사용: python -I scripts/resplit_chunks.py REPO CH HOURS
-    REPO = 격자·페어가 있는 이 저장소(vts-test, 보통 "$PWD")
+    REPO = 격자·페어가 있는 이 폴더(eval, 보통 "$PWD")
 """
 import shutil
 import sys

@@ -11,16 +11,8 @@ wheels/
 # Jupyter
 .ipynb_checkpoints/
 
-# 데이터 — 대용량 원본·산출물은 git 밖. 정적 캐시와 정의 스냅샷(spec.json)은 버전관리
+# 데이터 — 기관 데이터라 공개본에는 없음. 정의 스냅샷(spec.json)만 버전관리
 data/*
-!data/static/
-data/static/*
-!data/static/coast_segments.npz
-!data/static/khoa_busan.json
-!data/static/busan_vts_zones.json
-!data/static/busan_kcg_areas.json
-!data/static/busan_osm_overlay.json
-!data/static/ship_specs.parquet
 !data/labels_actual/
 data/labels_actual/*
 !data/labels_actual/spec.json
@@ -29,7 +21,7 @@ data/dataset_actual/*
 !data/dataset_actual/spec.json
 
 # 리포트 — 대용량 산출물(판정 표 parquet 등)은 무시.
-# 콘솔·검토 서버 코드, 실측 증빙 텍스트(공식 로그·평가·대조), 최종 보고서(템플릿·빌드·캡처·완성본)는 버전관리
+# 콘솔·검토 서버 코드, 실측 증빙 텍스트(공식 로그·평가·대조)는 버전관리 (케이스 스터디는 저장소 루트 case-study/)
 # (콘솔 캐시·시나리오·검사 이미지는 제외)
 reports/*
 !reports/stream_console/
@@ -43,16 +35,14 @@ reports/label_review/cache/
 !reports/stream/
 reports/stream/*
 !reports/stream/compare_*_full.txt
-!reports/final_report/
 
-# 학습 산출물 — 운용 모델(tcn_B_actual, 2.9MB)만 버전관리. 나머지는 재학습으로 재생성
-models/*
-!models/tcn_B_actual/
+# 학습 산출물 — 모델 가중치는 기관 데이터로 학습해 공개본에는 없음
+models/
 preds/
 
 # 외부 원천·참조자료 (저장소 밖에서 관리)
 #   ship_mmsi/               선박 제원 원천 xlsx 14MB — ship_specs.py 입력 (통합 결과 data/static/ship_specs.parquet 은 버전관리)
-#   ship_backup/             G1110·SV10 명세서 PDF + SV 참조구현 소스 607MB — 2026-08-28 저장소 밖 ../vts-refs/ship_backup 으로 옮김
+#   ship_backup/             G1110·SV10 명세서 PDF + SV 참조구현 소스 607MB — 2026-08-28 저장소 밖으로 옮김
 #   data/static/해양수산부*   해안선 등 SHP 원천 124MB — 캐시 재생성 때만 필요
 ship_mmsi/
 ship_backup/

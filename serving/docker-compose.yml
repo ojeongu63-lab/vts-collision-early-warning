@@ -10,7 +10,7 @@ services:
     image: apache/kafka:4.3.1
     container_name: vts-kafka
     ports:
-      # 호스트의 9092 → 컨테이너 9092. 127.0.0.1 로 묶어 이 서버 안에서만 접속 (공용 서버라 바깥에 열지 않음)
+      # 호스트의 9092 → 컨테이너 9092. 127.0.0.1 로 묶어 이 컴퓨터 안에서만 접속 (인증 없는 시험용이라 바깥에 열지 않음)
       - "127.0.0.1:9092:9092"
     environment:
       # 이 노드의 번호. 클러스터 안에서 고유하면 됨
@@ -37,6 +37,24 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
+
+  # 파이프라인 상태 화면 (Kafbat Kafka UI) — 토픽·메시지·컨슈머 그룹 LAG 를 브라우저로 봄. 읽기 전용
+  # 브로커는 클라이언트에게 'localhost:9092 로 접속하라'고 알려 주므로(위 ADVERTISED_LISTENERS), 이 컨테이너도 호스트 네트워크를 그대로 써서
+  # 호스트의 localhost:9092 로 붙습니다 — 브로커 설정을 바꾸지 않아도 됨. 대신 포트 묶기(ports)가 없으므로 SERVER_ADDRESS 로 이 컴퓨터 안에만 엶
+  # PC 에서 보기: ssh -L 8080:localhost:8080 <서버> 후 브라우저로 http://localhost:8080
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.4.2
+    container_name: vts-kafka-ui
+    network_mode: host
+    depends_on:
+      - kafka
+    environment:
+      SERVER_ADDRESS: 127.0.0.1       # 이 컴퓨터 안에서만 (바깥에 열지 않음)
+      SERVER_PORT: 8080
+      KAFKA_CLUSTERS_0_NAME: vts-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: localhost:9092
+      # 화면에서 토픽 삭제·메시지 넣기 같은 쓰기를 막음 — 보기 전용 (토픽은 README 의 CLI 로만 관리)
+      KAFKA_CLUSTERS_0_READONLY: "true"
 
 volumes:
   kafka-data:

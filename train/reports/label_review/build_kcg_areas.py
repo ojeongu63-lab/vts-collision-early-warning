@@ -7,7 +7,7 @@
 검증: session_2 격자에서 0.5kt 이하로 30분 이상 머문 '정지 구간'의 위치를 모아 정박지 다각형 안 / 점 정박지
 500m 안 / 선석(국립해양조사원 층) 200m 안 / 그 밖으로 분류합니다. 좌표를 잘못 옮겼으면 정박지가 비어 나옵니다.
 
-사용:  .venv/bin/python reports/label_review/build_kcg_areas.py
+사용:  ../.venv/bin/python reports/label_review/build_kcg_areas.py
 """
 
 import glob

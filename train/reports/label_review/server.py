@@ -15,9 +15,9 @@ parquet(grid · labels_actual)을 DuckDB 로 요청 때마다 읽습니다. 화�
 R 사건/제외(label.py 가 사건으로 쓴 것과 규칙으로 마스크한 것). 라벨은 사후 정보를 쓰므로 B 는 오류가 아니라
 "이만큼 이른 예고를 원하는가"의 문제입니다. CPA 상태는 프레임 열로 판정합니다 — 상대속도 <1m/s 무운동, 거리 증가 중 멀어짐, 그 밖 접근.
 
-사용:  .venv/bin/python reports/label_review/server.py                 # http://127.0.0.1:8765
-       .venv/bin/python reports/label_review/server.py --prepare       # 캐시만 만들고 종료
-       .venv/bin/python reports/label_review/server.py --host 0.0.0.0  # 다른 PC 에서 접속 (LAN 노출 주의)
+사용:  ../.venv/bin/python reports/label_review/server.py                 # http://127.0.0.1:8765
+       ../.venv/bin/python reports/label_review/server.py --prepare       # 캐시만 만들고 종료
+       ../.venv/bin/python reports/label_review/server.py --host 0.0.0.0  # 다른 PC 에서 접속 (LAN 노출 주의)
 """
 
 from __future__ import annotations

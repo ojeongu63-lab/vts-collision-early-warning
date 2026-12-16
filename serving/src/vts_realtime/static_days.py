@@ -2,12 +2,12 @@
 
 날짜 D 를 판정할 때 D 이전 날짜의 개수를 더하면 '그때까지 받은 제원'이 됩니다(날짜별 동시 채점·재시작의 시작 상태).
 전부 더한 상태가 기간 끝의 제원 = 정답(라벨)의 관제대상 판정용 표입니다.
-날짜마다 해독기를 새로 만듭니다(두 줄 메시지 조각 맞추기가 자정에서 끊김 — vts-test 의 pyais 일괄 해독과 같은 조건).
+날짜마다 해독기를 새로 만듭니다(두 줄 메시지 조각 맞추기가 자정에서 끊김 — eval 의 pyais 일괄 해독과 같은 조건).
 
     <out>/counts/YYYYMMDD.parquet   그날 받은 정적 정보의 개수 (배·유형·항목·값·개수)
     <out>/ship_specs.parquet        전 기간 합 → 제원표 (build_specs_ais.py 와 같은 열)
 
-사용 (vts-realtime 루트에서):
+사용 (serving/ 에서):
     python -m vts_realtime.static_days
     python -m vts_realtime.static_days --check out/static/ship_specs_batch.parquet   # pyais 일괄 해독(build_specs_ais.py) 결과와 대조
 """

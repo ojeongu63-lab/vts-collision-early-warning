@@ -1,11 +1,11 @@
-"""해독기 대조 — 원문을 Decoder 로 해독한 위치 메시지가 vts-test 의 세션 parquet(옛 방식)과 같은가.
+"""해독기 대조 — 원문을 Decoder 로 해독한 위치 메시지가 eval 의 세션 parquet(옛 방식)과 같은가.
 
 옛 방식: 원문 → pyais 전수 해독(data/ais_parsed) → convert_sessions(6열 세션 parquet). 같은 원문·같은 pyais 판이므로
 판정기에 들어가는 값(배·초·위경도·속력·침로)이 행 단위로 같아야 합니다.
 세션 parquet 쪽은 판정기에 넣기 전 run_file 과 같은 처리(위치 결측·해역 박스 밖 제외)를 하고,
 결측 표기 차이(속력 102.3 ↔ NaN, 침로 3600 ↔ NaN)는 같은 것으로 봅니다.
 
-사용 (vts-realtime 루트에서):
+사용 (serving/ 에서):
     python -m vts_realtime.check_decode --session session_16 --start "2026-01-08 00:00" --hours 24
 """
 
@@ -28,11 +28,11 @@ COLS = ["lat", "lon", "sog", "cog"]
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--session", required=True, help="vts-test 의 세션 이름 (session_16 · session_17)")
+    ap.add_argument("--session", required=True, help="eval 의 세션 이름 (session_16 · session_17)")
     ap.add_argument("--start", required=True, help="원문 시각(KST), 예: '2026-01-08 00:00'")
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--data-dir", default=str(DATA_DIR), help="원문 폴더")
-    ap.add_argument("--sessions-root", default=str(DATA_DIR.parent / "data"), help="세션 parquet 루트 (vts-test/data)")
+    ap.add_argument("--sessions-root", default=str(DATA_DIR.parent / "data"), help="세션 parquet 루트 (eval/data)")
     a = ap.parse_args()
 
     start = datetime.strptime(a.start, "%Y-%m-%d %H:%M"); end = start + timedelta(hours=a.hours)

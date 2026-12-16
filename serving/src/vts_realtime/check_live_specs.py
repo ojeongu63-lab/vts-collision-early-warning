@@ -12,10 +12,10 @@
 1~3 이 맞으면 실시간 제원 경로가 값을 제대로 전달하고, 4 의 차이가 곧 '미래 제원을 미리 알던 만큼'입니다.
 그 틱에 알던 제원 = 제원 바뀐 기록에서 그 배의, 틱 시각 이하 마지막 기록 (틱 t 는 수신 시각 ≤ t 인 행까지 보고 판정).
 
-사용 (vts-realtime 루트에서):
+사용 (serving/ 에서):
     python -m vts_realtime.check_live_specs --live out/engine_raw/stream_session_16_3s_live.parquet \\
         --log out/engine_raw/specs_session_16_3s_live.parquet --fixed out/engine_raw/stream_session_16_3s_fixed.parquet \\
-        --specs ../vts-test/data/static/ship_specs_aisonly.parquet
+        --specs ../eval/data/static/ship_specs_aisonly.parquet
 """
 
 from __future__ import annotations

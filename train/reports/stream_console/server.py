@@ -14,8 +14,8 @@
 
 관제범위 = 두 척 중 한 척이라도 4개 관제 섹터 안 (2026-08-27 사용자 결정: 부산 밖은 세지 않음 — 화면 기본은 범위 안만 표시·집계).
 
-사용:  .venv/bin/python reports/stream_console/server.py            # http://127.0.0.1:8766
-       .venv/bin/python reports/stream_console/server.py --prepare  # 캐시만 만들고 종료
+사용:  ../.venv/bin/python reports/stream_console/server.py            # http://127.0.0.1:8766
+       ../.venv/bin/python reports/stream_console/server.py --prepare  # 캐시만 만들고 종료
        다른 저장소의 세션이면 --stream-dir(판정 표) · --cache-dir · --scenarios-dir · --specs(제원) · --labels-dir(라벨) 를 그쪽으로
 """
 
