@@ -224,9 +224,11 @@ const DEMO = new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") ==
 const ALIAS = new Map();
 function dispCode(code){ if(!DEMO || code==null) return code; if(!ALIAS.has(code)) ALIAS.set(code, "S" + String(ALIAS.size + 1).padStart(3, "0")); return ALIAS.get(code); }
 function dispLoa(v){ return DEMO ? `약 ${Math.round(v/5)*5}` : v; }   // 시연 모드: 길이를 5m 단위로 뭉갬
-function hmOnly(ep){ const d = new Date(ep*1000); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
-function fmtT(ep){ const d = new Date(ep*1000); if(DEMO) return `${hmOnly(ep)}:${pad(d.getUTCSeconds())}`; return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`; }
-function fmtHM(ep){ const d = new Date(ep*1000); if(DEMO) return hmOnly(ep); return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
+// 시연 모드: 시각·날짜를 지금 재생 위치 기준의 앞뒤 시간(−00:10 · +00:17)으로만 — 실제 시각을 되짚을 기준점을 남기지 않음
+function relT(ep, sec){ const d = Math.round(ep - st.ep), a = Math.abs(d); const hm = `${d < 0 ? "−" : "+"}${pad(Math.floor(a/3600))}:${pad(Math.floor(a%3600/60))}`; return sec ? `${hm}:${pad(a%60)}` : hm; }
+function hmOnly(ep){ if(DEMO) return relT(ep, false); const d = new Date(ep*1000); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
+function fmtT(ep){ const d = new Date(ep*1000); if(DEMO) return relT(ep, true); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`; }
+function fmtHM(ep){ const d = new Date(ep*1000); if(DEMO) return relT(ep, false); return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
 function sinceText(sec){ sec = Math.max(0, sec); return sec < 120 ? `${sec}초째` : `${Math.floor(sec/60)}분째`; }
 function durText(sec){ if(sec < 90) return `${sec}초`; if(sec < 7200) return `${Math.floor(sec/60)}분${sec%60?` ${pad(sec%60)}초`:""}`; return `${Math.floor(sec/3600)}시간 ${pad(Math.floor(sec%3600/60))}분`; }
 function nz(v, d){ return (v===null||v===undefined) ? d : v; }
@@ -612,11 +614,11 @@ function renderTimeline(){
   tctx.fillStyle = "#5F7381"; tctx.fillText(hmOnly(t0), Lm, Ht-3); tctx.textAlign = "right"; tctx.fillText(hmOnly(t1), Wt-Rm, Ht-3); tctx.textAlign = "start";
   tlc.onclick = e=>{ const rc = tlc.getBoundingClientRect(); const x = e.clientX - rc.left; seek(t0 + (x - Lm)/(Wt - Lm - Rm)*span); };
 }
-function renderClock(){ document.getElementById("clock").textContent = fmtT(st.ep); }   // 원본 시각(KST) 그대로 — +9h 하지 않음
+function renderClock(){ document.getElementById("clock").textContent = DEMO ? "시각 숨김" : fmtT(st.ep); }   // 원본 시각(KST) 그대로 — +9h 하지 않음
 function renderAll(){
   if(!S) return;
   draw(); renderList(); renderInfo(); renderDensity(); renderClock(); updateCasePos(); renderTimeline();
-  document.getElementById("tickno").textContent = `${((st.ep-S.t0)/3600).toFixed(1)}h / ${S.hours}h`;
+  document.getElementById("tickno").textContent = DEMO ? "" : `${((st.ep-S.t0)/3600).toFixed(1)}h / ${S.hours}h`;
   document.getElementById("slider").value = (st.ep - S.t0)/TK;
   document.getElementById("loading").style.display = frameAt(st.ep) ? "none" : "block";
   document.body.dataset.view = `${st.zoom.toFixed(2)},${Math.round(st.panX)},${Math.round(st.panY)},${st.ep},${st.selSid||""},${st.caseIdx}`;
@@ -723,7 +725,7 @@ async function init(){
   const pts = ST.zones.flatMap(z=>z.points); const m = 0.03;
   BBOX = [Math.min(...pts.map(p=>p[0]))-m, Math.min(...pts.map(p=>p[1]))-m, Math.max(...pts.map(p=>p[0]))+m, Math.max(...pts.map(p=>p[1]))+m];
   resize(); fit();
-  const sel = document.getElementById("ses"); sel.innerHTML = SES.map((s,i)=>`<option value="${s.name}">${DEMO ? `평가 구간 ${i+1}` : s.name} · ${s.hours}h${s.labeled===false?" · 라벨없음":""}</option>`).join("");
+  const sel = document.getElementById("ses"); sel.innerHTML = SES.map((s,i)=>`<option value="${s.name}">${DEMO ? `평가 구간 ${i+1}` : `${s.name} · ${s.hours}h`}${s.labeled===false?" · 라벨없음":""}</option>`).join("");
   const hp = new URLSearchParams(location.hash.replace(/^#/, "")); if(hp.get("s") && SES.find(s=>s.name===hp.get("s"))) st.session = hp.get("s");
   if(hp.has("truth")) st.truth = hp.get("truth")==="1";   // 검증용 진입 상태 (#truth=1&case=event_late)
   if(hp.has("live")) st.live = hp.get("live")==="1";      // #live=1 = 실시간 모드로 진입
