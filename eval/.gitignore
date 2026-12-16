@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+
+# 데이터·산출물 — 대용량이라 git 밖 (원문 6.3GB, 중간 산출 40GB+)
+test_data/
+data/
+preds/
+reports/stream/
+reports/stream_console/

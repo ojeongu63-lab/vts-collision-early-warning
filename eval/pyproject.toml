@@ -1,0 +1,18 @@
+[project]
+name = "vts-test"
+version = "0.1.0"
+description = "부산 AIS 원문(NMEA)으로 vts 운용 모델(tcn_B_actual) 평가 — 해독·변환·라벨·평가·콘솔 판정 표 (모델·파이프라인은 vts 저장소)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "pyais>=3.3.1",
+    "vts",
+]
+
+[tool.uv.sources]
+vts = { path = "../vts", editable = true }   # 옆 저장소 vts 를 그대로 import (수정하면 바로 반영)
+torch = { index = "pytorch" }                 # vts 와 같은 CUDA 12.1 빌드
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu121"
