@@ -151,8 +151,14 @@ try{ const s = JSON.parse(localStorage.getItem("review.state")||"null"); if(s){ 
 function save(){ try{ localStorage.setItem("review.state", JSON.stringify({session:S&&S.name, ep:st.ep, scope:st.scope, land:st.land, cat:st.cat, minG:st.minG, basemap:st.basemap, onlyFlag:st.onlyFlag})); }catch(e){} }
 
 function pad(n){ return String(n).padStart(2,"0"); }
-function fmtT(ep){ const d = new Date(ep*1000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`; }
-function fmtHM(ep){ const d = new Date(ep*1000); return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
+// 시연 모드(#…&demo=1) — 공개용 캡처: 화면 글자의 선박 코드를 S001… 별칭으로, 시각에서 날짜를 뺌. 데이터·서버 요청은 그대로.
+const DEMO = new URLSearchParams(location.hash.replace(/^#/, "")).get("demo") === "1";
+const ALIAS = new Map();
+function dispCode(code){ if(!DEMO || code==null) return code; if(!ALIAS.has(code)) ALIAS.set(code, "S" + String(ALIAS.size + 1).padStart(3, "0")); return ALIAS.get(code); }
+function dispLoa(v){ return DEMO ? `약 ${Math.round(v/5)*5}` : v; }   // 시연 모드: 길이를 5m 단위로 뭉갬
+function hmOnly(ep){ const d = new Date(ep*1000); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
+function fmtT(ep){ const d = new Date(ep*1000); if(DEMO) return `${hmOnly(ep)}:${pad(d.getUTCSeconds())}`; return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`; }
+function fmtHM(ep){ const d = new Date(ep*1000); if(DEMO) return hmOnly(ep); return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; }
 function nz(v, d){ return (v===null||v===undefined) ? d : v; }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function durText(sec){ return sec < 120 ? `${sec}초` : `${Math.floor(sec/60)}분`; }
@@ -284,7 +290,7 @@ function draw(){
     else if(anch){ ctx.strokeStyle = col; ctx.lineWidth = 1.4; const rr = Math.max(3,L*0.5); ctx.beginPath(); ctx.arc(x,y,rr,0,Math.PI*2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x,y-rr-3); ctx.lineTo(x,y+rr+3); ctx.moveTo(x-rr,y+rr); ctx.lineTo(x+rr,y+rr); ctx.stroke(); }   // 투묘 추정
     else { ctx.beginPath(); ctx.arc(x,y,Math.max(2.5,L*0.45),0,Math.PI*2); ctx.fill(); }
     if(g>=2 || code===st.selShip || s[0]===st.hover){ ctx.strokeStyle = g>=2?GC[g]:"#55B7FF"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x,y,L+5,0,Math.PI*2); ctx.stroke(); }
-    if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.fillStyle = g? GC[g] : "#93A6B4"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.fillText(code, x+L+4, y+3); }
+    if(g>0 || code===st.selShip || st.zoom>2.5 || st.focus){ ctx.fillStyle = g? GC[g] : "#93A6B4"; ctx.font = "10px IBM Plex Mono, monospace"; ctx.fillText(dispCode(code), x+L+4, y+3); }
     ctx.globalAlpha = 1;
   }
   if(st.focus && st.selSid!=null){ ctx.fillStyle = "rgba(216,227,234,.85)"; ctx.font = "12px IBM Plex Sans KR, sans-serif"; ctx.fillText("집중 보기 — 선택한 조우쌍만 표시 · Esc 또는 '전체 보기'로 해제", 14, 20); }
@@ -311,8 +317,8 @@ function renderList(){
     const a = c.codes[p[0]], b = c.codes[p[1]], y = py(p), sid = c.sids[p[9]];
     const zs = (p.zs||[]).map(z=>ZONE_SHORT[z]||z).join("·") || "범위 밖";
     return `<button class="row" data-sid="${esc(sid)}" aria-selected="${st.selSid===sid}">
-      <span><span class="chip g${y}">${GN[y][0]}</span></span><span class="ships mono">${esc(a)} ↔ ${esc(b)} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${sinceText(sid, f.t)}</span>
-      <span class="sub"><span>${esc(a)} 관점 <b>${p[7]}</b></span><span>${esc(b)} 관점 <b>${p[8]}</b></span>
+      <span><span class="chip g${y}">${GN[y][0]}</span></span><span class="ships mono">${esc(dispCode(a))} ↔ ${esc(dispCode(b))} <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif;font-size:11px">${zs}</span></span><span class="since">${sinceText(sid, f.t)}</span>
+      <span class="sub"><span>${esc(dispCode(a))} 관점 <b>${p[7]}</b></span><span>${esc(dispCode(b))} 관점 <b>${p[8]}</b></span>
       <span>τ′ <b class="mono">${p[3]==null?"–":p[3].toFixed(1)}</b>분</span><span>DCPA <b class="mono">${p[4]==null?"–":p[4].toFixed(2)}</b></span><span>TCPA <b class="mono">${p[5]==null?"–":p[5].toFixed(1)}</b></span><span>거리 <b class="mono">${p[6]==null?"–":p[6].toFixed(2)}</b></span>
       <span style="color:${CPAC[p[11]]}">${CPAN[p[11]]}</span>${p[10]?'<span class="tag hold" title="두 척이 0.5nm 안 — 사건 구간">사건 구간</span>':""}${p[13]?`<span>CV <b style="color:${GC[p[13]]}">${GN[p[13]][0]}</b></span>`:""}${flagTags(p[12])}</span></button>`;
   }).join("");
@@ -330,9 +336,9 @@ function renderInfo(){
   const {c, f} = r; const ci = c.codes.indexOf(st.selShip); const s = f.ships.find(x=>x[0]===ci);
   const pairs = f.pairs.filter(p=>p[0]===ci||p[1]===ci);
   box.style.display = "block";
-  box.innerHTML = `<h4 class="mono">${esc(st.selShip)}</h4>` + (s ? `<div class="row"><span>속력</span><b class="mono">${s[4].toFixed(1)} kt</b></div><div class="row"><span>침로</span><b class="mono">${s[3].toFixed(0)}°</b></div>${s[6]?'<div class="row"><span>상태</span><b>투묘 추정</b></div>':""}` : `<div class="row"><span>이 틱에 위치 없음</span></div>`)
-    + `<div class="row"><span>길이</span><b class="mono">${nz(ci>=0?c.loa[ci]:null,"–")} m</b></div><div class="row"><span>선종</span><b>${esc(nz(ci>=0?c.type[ci]:null,"–"))}</b></div><div class="row"><span>감시 중 상대</span><b>${pairs.length}척</b></div>`
-    + pairs.map(p=>{ const other = p[0]===ci? p[1] : p[0]; return `<div class="row"><span class="mono">${esc(c.codes[other])}</span>${masked(p) ? `<b style="color:var(--ink3)">마스크 · ${esc(maskName(p[16]))}</b>` : `<b style="color:${GC[py(p)]}">${GN[py(p)]}</b>`}</div>`; }).join("");
+  box.innerHTML = `<h4 class="mono">${esc(dispCode(st.selShip))}</h4>` + (s ? `<div class="row"><span>속력</span><b class="mono">${s[4].toFixed(1)} kt</b></div><div class="row"><span>침로</span><b class="mono">${s[3].toFixed(0)}°</b></div>${s[6]?'<div class="row"><span>상태</span><b>투묘 추정</b></div>':""}` : `<div class="row"><span>이 틱에 위치 없음</span></div>`)
+    + `<div class="row"><span>길이</span><b class="mono">${(ci>=0?c.loa[ci]:null)==null?"–":dispLoa(ci>=0?c.loa[ci]:null)} m</b></div><div class="row"><span>선종</span><b>${esc(nz(ci>=0?c.type[ci]:null,"–"))}</b></div><div class="row"><span>감시 중 상대</span><b>${pairs.length}척</b></div>`
+    + pairs.map(p=>{ const other = p[0]===ci? p[1] : p[0]; return `<div class="row"><span class="mono">${esc(dispCode(c.codes[other]))}</span>${masked(p) ? `<b style="color:var(--ink3)">마스크 · ${esc(maskName(p[16]))}</b>` : `<b style="color:${GC[py(p)]}">${GN[py(p)]}</b>`}</div>`; }).join("");
 }
 function renderAll(){
   draw(); renderList(); renderInfo(); renderTimeline(); renderDensity();
@@ -363,8 +369,8 @@ function renderTimeline(){
   const events = new Map(); for(const r of R){ if(r[18]>=0 && r[1]>=0 && r[17]!=null) events.set(r[18], r[17]); }   // event_id → T*
   const reasons = [...new Set(R.filter(r=>r[1]===-1).map(r=>r[16]))];
   const nW = R.filter(r=>r[1]>0).length;
-  const cc = chunkAt(st.ep); const desc = code => { if(!cc) return ""; const i = cc.codes.indexOf(code); if(i<0) return ""; const ty = cc.type[i], lo = cc.loa[i]; return (ty||lo) ? ` <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif">(${esc(ty||"?")}${lo?` ${lo}m`:""})</span>` : ""; };
-  hd.innerHTML = `<span class="mono"><b>${esc(TL.a)}</b>${desc(TL.a)} <b>↔ ${esc(TL.b)}</b>${desc(TL.b)}</span><span>${fmtHM(t0)} → ${fmtHM(t1)} <b>${durText(t1-t0)}</b></span><span>실제 최근접 <b class="mono">${TL.rmin==null?"–":TL.rmin.toFixed(2)} nm</b> @ ${TL.tmin?fmtHM(TL.tmin).slice(6):"–"}</span><span>사건 <b>${events.size}</b></span><span>경보 프레임 <b>${nW}</b></span><span>${flagTags(fl)}</span>${reasons.length ? `<span class="tag mask">마스크: ${esc(reasons.map(maskName).join(", "))}</span>` : ""}<button class="btn close" id="tlclose">닫기</button>`;
+  const cc = chunkAt(st.ep); const desc = code => { if(!cc) return ""; const i = cc.codes.indexOf(code); if(i<0) return ""; const ty = cc.type[i], lo = cc.loa[i]; return (ty||lo) ? ` <span style="color:var(--ink3);font-family:'IBM Plex Sans KR',sans-serif">(${esc(ty||"?")}${lo?` ${dispLoa(lo)}m`:""})</span>` : ""; };
+  hd.innerHTML = `<span class="mono"><b>${esc(dispCode(TL.a))}</b>${desc(TL.a)} <b>↔ ${esc(dispCode(TL.b))}</b>${desc(TL.b)}</span><span>${fmtHM(t0)} → ${fmtHM(t1)} <b>${durText(t1-t0)}</b></span><span>실제 최근접 <b class="mono">${TL.rmin==null?"–":TL.rmin.toFixed(2)} nm</b> @ ${TL.tmin?hmOnly(TL.tmin):"–"}</span><span>사건 <b>${events.size}</b></span><span>경보 프레임 <b>${nW}</b></span><span>${flagTags(fl)}</span>${reasons.length ? `<span class="tag mask">마스크: ${esc(reasons.map(maskName).join(", "))}</span>` : ""}<button class="btn close" id="tlclose">닫기</button>`;
   document.getElementById("tlclose").onclick = ()=>{ unfocus(); renderAll(); };
   const rect = tlc.parentElement.getBoundingClientRect(); const dpr = window.devicePixelRatio||1; const Wt = rect.width, Ht = 176;
   tlc.width = Math.round(Wt*dpr); tlc.height = Math.round(Ht*dpr); tctx.setTransform(dpr,0,0,dpr,0,0);
@@ -391,7 +397,7 @@ function renderTimeline(){
   for(const ts of events.values()){ const x = xOf(ts); tctx.strokeStyle = "#4CC38A"; tctx.lineWidth = 1.2; tctx.beginPath(); tctx.moveTo(x, 28); tctx.lineTo(x, 38); tctx.stroke(); }
   if(TL.tmin){ const x = xOf(TL.tmin); tctx.fillStyle = "#E63C5B"; tctx.beginPath(); tctx.moveTo(x-5, Ht-2); tctx.lineTo(x+5, Ht-2); tctx.lineTo(x, Ht-9); tctx.closePath(); tctx.fill(); tctx.strokeStyle = "rgba(230,60,91,.6)"; tctx.setLineDash([2,3]); tctx.beginPath(); tctx.moveTo(x, 6); tctx.lineTo(x, Ht-9); tctx.stroke(); tctx.setLineDash([]); }
   const xc = xOf(Math.max(t0, Math.min(t1, st.ep))); tctx.strokeStyle = "#D8E3EA"; tctx.lineWidth = 1.2; tctx.beginPath(); tctx.moveTo(xc, 4); tctx.lineTo(xc, Ht-2); tctx.stroke();
-  tctx.fillStyle = "#5F7381"; tctx.fillText(fmtHM(t0).slice(6), L, Ht-3); tctx.textAlign = "right"; tctx.fillText(fmtHM(t1).slice(6), Wt-Rm, Ht-3); tctx.textAlign = "start";
+  tctx.fillStyle = "#5F7381"; tctx.fillText(hmOnly(t0), L, Ht-3); tctx.textAlign = "right"; tctx.fillText(hmOnly(t1), Wt-Rm, Ht-3); tctx.textAlign = "start";
   tlc.onclick = e=>{ const rc = tlc.getBoundingClientRect(); const x = e.clientX - rc.left; const t = t0 + (x - L)/(Wt - L - Rm)*span; seek(t); };
 }
 
@@ -477,7 +483,7 @@ async function init(){
   BBOX = [Math.min(...pts.map(p=>p[0]))-m, Math.min(...pts.map(p=>p[1]))-m, Math.max(...pts.map(p=>p[0]))+m, Math.max(...pts.map(p=>p[1]))+m];
   resize(); fit();
   if(ST.label){ const l = ST.label; document.getElementById("labdef").innerHTML = `라벨: <b>실제 근접 사건</b> ≤${l.close_d}nm · 구간 ≤${l.close_x}nm · W ≤${l.warn_max}분 · A ≤${l.grades.alarm_min}분 · E ≤${l.grades.emergency_min}분`; document.getElementById("labdef").title = `라벨 정의 — ${l.dir}/spec.json · ${ST.cpa_rule}`; }
-  const sel = document.getElementById("ses"); sel.innerHTML = SES.map(s=>`<option value="${s.name}">${s.name} · ${s.hours}h · 사건 ${nz(s.n_events,0).toLocaleString()} · 경보 조우 ${s.n_lab_sids.toLocaleString()}</option>`).join("");
+  const sel = document.getElementById("ses"); sel.innerHTML = SES.map((s,i)=>`<option value="${s.name}">${DEMO ? `평가 구간 ${i+1}` : s.name} · ${s.hours}h · 사건 ${nz(s.n_events,0).toLocaleString()} · 경보 조우 ${s.n_lab_sids.toLocaleString()}</option>`).join("");
   sel.value = st.session && SES.find(s=>s.name===st.session) ? st.session : SES[0].name; sel.onchange = e=>{ if(st.playing) togglePlay(); st.ep = 0; loadSession(e.target.value); };
   const sp = document.getElementById("speed"); sp.innerHTML = [[1,"실시간 1×"],[6,"6× (1틱/초)"],[30,"30×"],[60,"60× (1분/초)"],[120,"120×"],[300,"300×"]].map(([v,l])=>`<option value="${v}">${l}</option>`).join(""); sp.value = "60"; sp.onchange = ()=>{ if(st.playing){ togglePlay(); togglePlay(); } };
   document.getElementById("play").onclick = togglePlay;
@@ -507,7 +513,7 @@ async function init(){
     for(const [idx,[x,y]] of shipPos){ const d=(x-mx)**2+(y-my)**2; if(d<bd){bd=d;best=idx;} }
     const tip = document.getElementById("tip"); if(best!==st.hover){ st.hover = best; draw(); }
     const c = chunkAt(st.ep);
-    if(best!=null && c){ const s = shipPos.get(best); tip.style.display="block"; tip.style.left=(mx+14)+"px"; tip.style.top=(my+14)+"px"; tip.innerHTML = `<b class="mono">${esc(c.codes[best])}</b> ${esc(nz(c.type[best],""))}<br>${s[3].toFixed(1)} kt · ${s[2].toFixed(0)}°${c.loa[best]?` · ${c.loa[best]} m`:""}${s[4]?" · 보간":""}${s[5]?" · 투묘 추정":""}`; }
+    if(best!=null && c){ const s = shipPos.get(best); tip.style.display="block"; tip.style.left=(mx+14)+"px"; tip.style.top=(my+14)+"px"; tip.innerHTML = `<b class="mono">${esc(dispCode(c.codes[best]))}</b> ${esc(nz(c.type[best],""))}<br>${s[3].toFixed(1)} kt · ${s[2].toFixed(0)}°${c.loa[best]?` · ${dispLoa(c.loa[best])} m`:""}${s[4]?" · 보간":""}${s[5]?" · 투묘 추정":""}`; }
     else tip.style.display="none"; });
   window.addEventListener("mouseup", ()=>{ if(!drag) return; const wasMoved = drag.moved; drag = null; if(wasMoved) return; const c = chunkAt(st.ep); if(!c) return;
     const code = st.hover!=null ? c.codes[st.hover] : null; st.selShip = (code!=null && code!==st.selShip) ? code : null; st.selSid = null; renderAll(); });
