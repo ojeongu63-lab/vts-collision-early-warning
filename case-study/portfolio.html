@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>부산항 VTS 충돌위험 조기경보 — 케이스 스터디</title>
+<meta name="description" content="부산항 VTS 항적 2.7억 건으로 선박 근접을 예고하는 경보 시스템 — 정답을 다시 정의해 놓침을 절반으로 줄이고, 처음 보는 데이터에서 검증해 Kafka 서비스로 옮긴 과정 (포트폴리오)">
+<style>
+/*__COMMON_CSS__*/
+.tl{list-style:none; padding:0; margin:18px 0; border-left:2px solid var(--line2)}
+.tl li{position:relative; padding:0 0 14px 20px; margin:0}
+.tl li::before{content:""; position:absolute; left:-6px; top:8px; width:10px; height:10px; border-radius:50%; background:var(--card); border:2px solid var(--line2)}
+.tl li.hot::before{background:var(--accent); border-color:var(--accent)}
+.tl .d{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px; color:var(--muted); margin-right:8px}
+.tl b{font-weight:700}
+.lane{border:1px solid var(--line); border-radius:12px; padding:12px 14px 4px; margin:12px 0; background:var(--card)}
+.lane > .h{font-size:13px; font-weight:700; color:var(--accent-ink); margin-bottom:2px}
+.lane .flow{margin:8px 0 10px}
+.lane .flow .st{background:var(--card2); border-color:transparent}
+.vs td:nth-child(2){color:var(--sub)}
+.lesson{display:grid; grid-template-columns:34px 1fr; gap:4px 12px; padding:14px 0; border-top:1px solid var(--line)}
+.lesson .n2{font-size:22px; font-weight:750; color:var(--accent-ink); line-height:1.2}
+.lesson h4{margin:0 0 2px; font-size:16px}
+.lesson p{margin:0; color:var(--sub); font-size:15px}
+.flow.k5 .st{flex:1 1 104px}
+.nw td:first-child{white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="frame">
+<nav class="toc" aria-label="목차">
+  <div class="brand">부산항 VTS 충돌위험 조기경보<small>케이스 스터디 · 포트폴리오</small></div>
+  <ol>
+    <li><a href="#tldr"><span class="n">00</span>요약</a></li>
+    <li><a href="#problem"><span class="n">01</span>문제와 제약</a></li>
+    <li><a href="#system"><span class="n">02</span>만든 것</a></li>
+    <li><a href="#pivot"><span class="n">03</span>전환점: 정답을 의심하다</a></li>
+    <li><a href="#case"><span class="n">04</span>사례로 보는 결과</a></li>
+    <li><a href="#ruler"><span class="n">05</span>올바른 자 만들기</a></li>
+    <li><a href="#model"><span class="n">06</span>모델 선택</a></li>
+    <li><a href="#diagnose"><span class="n">07</span>재학습 전에 진단</a></li>
+    <li><a href="#realtime"><span class="n">08</span>실시간 판정과 화면</a></li>
+    <li><a href="#rigor"><span class="n">09</span>검증 · 엔지니어링</a></li>
+    <li><a href="#results"><span class="n">10</span>결과</a></li>
+    <li><a href="#newdata"><span class="n">11</span>새 데이터에서 검증</a></li>
+    <li><a href="#serving"><span class="n">12</span>운영 구조로</a></li>
+    <li><a href="#lessons"><span class="n">13</span>배운 것</a></li>
+    <li><a href="#next"><span class="n">14</span>한계와 다음</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero" id="top">
+  <div class="eyebrow">CASE STUDY · 해상교통 · 시계열 예측 · 실시간 시스템</div>
+  <h1>정답을 다시 정의해 놓친 위험을 절반으로 — 부산항 VTS 충돌위험 조기경보</h1>
+  <p class="lede">부산항 해상교통관제 항적 2.7억 건으로, 두 선박이 실제로 0.3해리(약 556m) 안까지 가까워질 상황을 최대 15분 전에 예고하는
+  시스템을 만들었습니다. 원본 정제부터 정답 설계, 모델, 운용 임계, 3초 주기 실시간 판정기, 관제 화면까지 전 과정을 혼자 맡았고,
+  이어서 처음 보는 원문 데이터에서 재학습 없이 성능을 다시 확인하고 판정기를 Kafka 해독·판정 서비스로 옮겼습니다.
+  이 문서는 그중 <b>어디서 막혔고 무엇을 바꿨는지</b>를 중심으로 정리했습니다.</p>
+  <div class="meta">
+    <span><b>역할</b> 1인 수행 — 데이터 · 정답 설계 · 모델 · 실시간 판정기 · 화면 · Kafka 서비스 · 문서</span>
+    <span><b>기간</b> 2026-08-10 ~ 10-28 (커밋 84개 — 학습 08-10 ~ 09-02, 새 데이터 검증·운영 구조 10월)</span>
+    <span><b>표기</b> 재직 중 1인 수행한 업무 프로젝트 · 데이터와 모델 가중치는 기관 소유라 공개본에서 제외</span>
+  </div>
+  <div class="chips">
+    <span class="chip">Python</span><span class="chip">DuckDB</span><span class="chip">NumPy · SciPy</span><span class="chip">PyTorch (TCN)</span>
+    <span class="chip">LightGBM</span><span class="chip">Kafka</span><span class="chip">pyais</span><span class="chip">표준 라이브러리 HTTP 서버 + 바닐라 JS</span><span class="chip">uv</span>
+  </div>
+</header>
+
+<!-- ============================================================ 00 -->
+<section id="tldr">
+  <h2><span class="n">00</span>요약</h2>
+  <div class="tiles">
+    <div class="tile"><div class="l">놓친 위험</div><div class="v">14.8<small>%</small></div><div class="c">현장 장비 방식 <b>29.0%</b>의 절반</div></div>
+    <div class="tile"><div class="l">잘못 울린 Alarm</div><div class="v">1.02<small>건/h</small></div><div class="c">장비 방식 1.79 · 허용 2.5 이내</div></div>
+    <div class="tile"><div class="l">예고 시간 (중앙)</div><div class="v">8.0<small>분</small></div><div class="c">장비 방식 6.7분 · 정답 자체 상한 11.5분</div></div>
+    <div class="tile"><div class="l">실시간 판정 = 배치</div><div class="v">99<small>%</small></div><div class="c">3초 틱 판정과 배치 예측의 등급 일치 99.0~99.4% · 틱당 6~14ms</div></div>
+  </div>
+  <div class="key">
+    <span class="k">네 줄로</span>
+    <p><b>문제</b> — 현장 레이더 장비(ARPA)는 “지금 방향·속도 그대로”라는 가정으로 근접을 계산합니다. 배가 방향을 틀면 늦게 알아챕니다. 이것을 이겨야 했습니다.</p>
+    <p><b>전환</b> — 모델 실험이 모두 1%p 안팎에서 막혔습니다. 원인은 모델이 아니라 정답이었습니다. 업계 관행인 ‘계산상 위험’ 정답의 <b>41~51%가 실제로는 일어나지 않은 일</b>이었습니다. 그래서 정답을 ‘실제로 가까워진 일’로 다시 정의했습니다.</p>
+    <p><b>결과</b> — 학습에 쓰지 않은 279시간에서 놓침을 장비 방식의 절반으로 줄였고, Alarm 오경보는 43% 줄였습니다. 같은 판단이 3초 주기 실시간으로 돌아가며 관제 화면에서 재생·검증됩니다.</p>
+    <p><b>이어서</b> — 처음 보는 부산 AIS 원문(표본 1,260만)에서 재학습 없이 누락 15.3%로 장비 방식(29.65%)의 절반을 지켰습니다. 판정기는 Kafka 해독·판정 서비스로 옮겨, 원문 파일로 돌린 판정과 <b>행 단위로 같고</b>(다른 행 0) 강제 종료 뒤에도 틱 빠짐 없이 이어 가는 것을 확인했습니다.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 01 -->
+<section id="problem">
+  <h2><span class="n">01</span>문제와 제약</h2>
+  <p class="point">관제사가 VHF로 개입할 시간을 벌도록, 두 선박이 위험하게 가까워질 쌍을 <b>IALA G1110의 3단계 경보</b>(Warning 15분 · Alarm 5분 · Emergency 2분 전)로 미리 알리는 것이 목표였습니다.</p>
+  <div class="grid2">
+    <div class="mini"><h4>이길 기준이 이미 있다</h4><p>ARPA·ECDIS의 CPA/TCPA 경보(등속 외삽, CV)가 현장 표준입니다. 등속이면 TCPA는 1분에 1분씩 줄어드는 산수라 예측할 게 없습니다. 모델이 더할 수 있는 것은 <b>기동(변침·변속)을 미리 읽는 것</b>뿐이라고 문제를 정의했습니다.</p></div>
+    <div class="mini"><h4>원본이 깔끔하지 않다</h4><p>AIS 원문이 아니라 배마다 약 3초 간격(위상 제각각)으로 갱신되는 레이더 추적 트랙 2.7억 행이었습니다. 센티널 값, 좌표가 멈췄다 튀는 계단식 갱신, 한 배에 붙은 중복 ID, 시간대 없는 KST 시각이 섞여 있었습니다.</p></div>
+    <div class="mini"><h4>평시가 94%</h4><p>“전부 평시”라고만 답해도 정확도 94%입니다. 정확도·macro-F1·MAE를 쓰면 좋은 모델과 나쁜 모델의 순서가 뒤집히는 일이 실제로 있었습니다.</p></div>
+    <div class="mini"><h4>정답이 없다</h4><p>사고나 관제 개입 기록이 없습니다. <b>무엇을 정답으로 볼지부터 설계해야 했고</b>, 결국 이것이 프로젝트 성패를 갈랐습니다.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 02 -->
+<section id="system">
+  <h2><span class="n">02</span>만든 것</h2>
+  <p class="point">한 번 도는 <b>학습 경로</b>와 3초마다 도는 <b>운용 경로</b>로 나뉩니다. 운용 경로는 모델 가중치와 임계 세 개(합쳐 2.9MB)만 받아 돌고, 정답(라벨)은 사후 검토 때만 씁니다.</p>
+
+  <div class="lane"><div class="h">학습 경로 — 원본에서 정답과 모델을 만든다 (배치, 필요할 때만)</div>
+    <div class="flow">
+      <div class="st"><h4>정제 · 격자</h4><p>품질 플래그(행 삭제 없음) → 10초 공통 격자 · 원형 보간 · 중복 ID 제거</p></div><div class="ar">→</div>
+      <div class="st"><h4>조우 탐지</h4><p>KD-tree 8해리 쌍 → CPA/TCPA · 조우유형 → 6해리 조우 세션</p></div><div class="ar">→</div>
+      <div class="st"><h4>정답 · 학습셋</h4><p>실제 근접 사건 라벨 · 제외 규칙 → 10분×18채널 시퀀스 memmap</p></div><div class="ar">→</div>
+      <div class="st"><h4>학습 · 임계</h4><p>TCN 회귀 → 검증셋 무릎 규칙으로 임계 3개</p></div>
+    </div>
+  </div>
+  <div class="lane"><div class="h">운용 경로 — 3초마다 (실시간)</div>
+    <div class="flow">
+      <div class="st"><h4>수신</h4><p>메시지 순서대로 선박 상태 갱신, 이상값 거부</p></div><div class="ar">→</div>
+      <div class="st"><h4>틱 3초</h4><p>등속 외삽 · 8해리 페어링 · 쌍별 10초 슬롯 링버퍼</p></div><div class="ar">→</div>
+      <div class="st"><h4>판정</h4><p>양방향 추론 → 임계로 등급 · 육지 플래그</p></div><div class="ar">→</div>
+      <div class="st"><h4>관제 화면</h4><p>운용 모드 / 사후 검토 모드 · 사례 항법 · 시나리오</p></div>
+    </div>
+  </div>
+
+  <div class="tw tight">
+    <table>
+      <tr><th>단계</th><th class="r">행 수</th><th class="r">원본 대비</th><th>줄어드는 이유</th></tr>
+      <tr><td>원본 트랙</td><td class="r">272,821,126</td><td class="r">100%</td><td>838척 · 15개 수집 구간 · 2024년 1~10월. 정제는 플래그만 달고 지우지 않음(무효 909행)</td></tr>
+      <tr><td>10초 격자</td><td class="r">141,586,570</td><td class="r">51.9%</td><td>다운샘플링 — 3초 관측을 공통 시각에</td></tr>
+      <tr><td>8해리 쌍</td><td class="r">70,480,072</td><td class="r">25.8%</td><td>상대가 없는 배는 예측 대상이 없음</td></tr>
+      <tr><td>조우 세션 프레임</td><td class="r">48,228,670</td><td class="r">17.7%</td><td>6해리 · 2분 미달 제거 → 조우 409,789건</td></tr>
+      <tr><td>학습 표본</td><td class="r">4,095,386</td><td class="r">1.50%</td><td>60초 간격 추출(10초면 인접 표본 59/60 중복) · 범위 · 제외 규칙</td></tr>
+    </table>
+  </div>
+  <p class="small muted">산출물: 파이썬 모듈 19개(<code>train/src/vts/</code>), 운용 모델, 실시간 판정기, 관제 화면(평가 콘솔)·정답 검토 화면 서버 2종, 모든 임계값의 실측 근거를 적은 기술 문서 8편.
+  저장소를 받고 원본 하나만 두면 판정부터 화면까지 돌아가는지 새 환경에서 다시 확인했습니다(판정 31초).</p>
+</section>
+
+<!-- ============================================================ 03 -->
+<section id="pivot">
+  <h2><span class="n">03</span>전환점 — 모델이 아니라 정답이 문제였다</h2>
+  <p class="point">첫 2주는 모델·피처·손실을 바꿨는데 개선이 모두 1%p 안팎에서 멈췄습니다. 화면에 올려 보고서야 원인이 정답에 있다는 것을 알았습니다.</p>
+
+  <ol class="tl">
+    <li><span class="d">08-10</span>원본 진단 → 정제 → 10초 격자 → 조우 탐지 → 학습셋까지 첫날 파이프라인 완성</li>
+    <li><span class="d">08-11</span>LightGBM 베이스라인 · 평가 프레임워크 · TCN 학습 파이프라인</li>
+    <li><span class="d">08-18</span>도달시간(τ) 라벨, 선박 제원 피처, <b>평시에 지배되는 지표를 주지표에서 내림</b></li>
+    <li><span class="d">08-19~24</span>Alarm 오경보 예산 2.5건/h 확정, τ 직접 회귀 기각, 6~8해리 완충지대 이력, 에폭 선택 기준을 MAE → 누락으로</li>
+    <li><span class="d">08-25</span>무릎 규칙으로 임계 확정 → 리플레이 화면에 올려 보니 <b>“4.7해리 떨어진 배에 Alarm”</b>, <b>“멀어지는 중인데 Warning”</b></li>
+    <li class="hot"><span class="d">08-26</span><b>정답 감사</b> — 옛 정답의 41~51%가 실제로는 가까워지지 않았음을 확인하고 <b>‘실제 근접 사건’으로 재정의</b></li>
+    <li><span class="d">08-27</span>파이프라인 전면 전환(옛 정의 코드 제거), 3분 이력부터 표본, 실시간 판정기 이식</li>
+    <li><span class="d">08-28</span>경보 깜빡임 제거(정지 유예), LightGBM 같은 조건 재비교, 저장소 정리(데이터 81GB → 20GB)</li>
+    <li><span class="d">08-31</span>관제 화면 운용/사후 검토 모드 분리, 원본 → 정답 한 줄 오케스트레이터, 새 환경 재현 검증</li>
+  </ol>
+
+  <h3>옛 정답을 감사한 결과 (학습 4구간 실측)</h3>
+  <p>업계 관행대로 “등속 투영상 DCPA ≤ 0.3해리 & TCPA ≤ 15분이 켜지는 순간”을 위험으로 삼고 있었습니다. 정답 검토 화면을 따로 만들어 사례를 하나씩 보고, 수치로 확인했습니다.</p>
+  <div class="tw vs">
+    <table>
+      <tr><th>확인한 것</th><th>뜻</th></tr>
+      <tr><td>옛 ‘진입’의 <b>41~51%</b>는 실제로 0.5해리 안까지 오지 않음 (진입 순간 거리 중앙 1.7해리)</td><td>정답의 절반이 일어나지 않은 일 — 오경보를 정답으로 가르침</td></tr>
+      <tr><td>옛 Warning 프레임의 <b>91%</b>는 그 순간 DCPA &gt; 0.3</td><td>“앞으로 누군가 변침한다”에 기대는 정답 → 모델 누락의 92.7%가 여기서 발생</td></tr>
+      <tr><td>옛 정답의 실제 예고 시간 <b>중앙 5.2분</b> (재진입 37~58%, 구간 절단)</td><td>이름(15분 전 예고)과 실제가 다름</td></tr>
+      <tr><td>새 정답 경보는 옛 정답 경보의 <b>98~99%</b> 안</td><td>정답을 넓힌 게 아니라 일어나지 않은 것을 걷어냄</td></tr>
+      <tr><td>예고 구간에서 CV도 맞히는 비율 <b>~9% → 68~73%</b></td><td>“기하로 예견 가능한 접근 위에서 기동을 더 읽는” 풀 수 있는 문제로 바뀜</td></tr>
+    </table>
+  </div>
+  <div class="grid2">
+    <div class="mini"><h4>새 정의</h4><p>두 배가 0.5해리 안에 연속으로 머문 구간에서 최소 거리 ≤ 0.3해리면 사건, 최소 거리 시각 T*까지 남은 시간 τ′로 등급(W 15 · A 5 · E 2분). 평시는 “이후 15분간 사건 없음이 확인된” 프레임만. 등속 투영은 라벨에서 빼고 입력 피처와 비교 기준으로만 둡니다.</p></div>
+    <div class="mini"><h4>제외는 평시가 아니라 마스크</h4><p>중복 트랙 · 동행 · 공식 해안선(국립해양조사원) 교차 · 붙어서 시작 · 접현은 표본에서 뺍니다. 평시로 두면 “붙어 있어도 안전”을 배우기 때문입니다. 범위는 선박교통관제법 §13 관제대상선박이 낀 쌍으로 근사했습니다(오분류 3.9%).</p></div>
+  </div>
+  <div class="note"><span class="k">정직하게</span>
+    이 정답은 사고 기록이 아닙니다. 잘 회피된 위험은 평시가 됩니다. 사고·개입 로그가 없는 데이터에서 <b>검증 가능한 유일한 정답</b>이라 택했고, 이 한계를 문서에 그대로 적었습니다.
+    또한 라벨이 바뀌면 옛 누락 15%와 새 누락 15%는 <b>다른 시험지의 점수</b>라서, 옛/새 비교는 “각 라벨 안에서 CV 대비 얼마나 나은가”로만 했습니다.</div>
+</section>
+
+<!-- ============================================================ 04 -->
+<section id="case">
+  <h2><span class="n">04</span>사례로 보는 결과</h2>
+  <p class="point">부산신항, 뒤따르던 화물선 B(약 55m)가 예선 A(약 35m)를 추월한 장면입니다. 15분 전 등속 계산으로는 1.2km 떨어져 지나갈 예정이었지만 두 배가 조금씩 변침해 410m까지 가까워졌습니다.
+  <b>모델은 14.9분 전부터 Warning</b>을 냈고, <b>장비 방식(CV)은 5.3분 전</b>에야 경보했습니다.</p>
+  <figure class="fig">
+    <p class="figt">시간을 움직여 보세요</p>
+    <p class="figs">재생하거나 오른쪽 그래프를 끌면 지도의 배 위치와 점선(그 시각의 등속 직선 예측)이 바뀝니다. 실제 스트리밍 판정 표와 라벨에서 추출한 데이터이고, 배 이름과 크기는 익명화했습니다.</p>
+    <div id="case1"></div>
+    <figcaption id="case1cap">세 띠는 같은 시간의 <b>실제 정답</b>(사후 확정), <b>모델</b>(3초 틱 실시간 판정), <b>CV</b> 등급입니다. 아래 그래프의 회색 점선(CV가 예측한 최근접 거리)이 0.3해리 아래로 내려와야 CV가 경보합니다.
+    모델의 Alarm은 정답보다 1.4분 늦었습니다(3.6분 전). 평가 사건 1,677건 중 “모델 ≥10분 전 · CV ≤6분 전” 25건, 그중 관제구역 안 5건에서 고른 사례이고, 전체 성적은 10절에 있습니다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 05 -->
+<section id="ruler">
+  <h2><span class="n">05</span>올바른 자 만들기 — 지표가 결론을 뒤집는다</h2>
+  <p class="point">평시가 94%인 문제에서는 <b>무엇으로 재느냐가 곧 결론</b>입니다. 지표를 운용 관점으로 다시 설계했습니다.</p>
+
+  <div class="grid2" style="align-items:start">
+    <figure class="fig" style="margin:0">
+      <p class="figt">같은 두 모델, 다른 자</p>
+      <div id="trap"></div>
+      <figcaption>정확도 차이 0.05%p 뒤에 놓침 두 배 차이가 숨어 있습니다.</figcaption>
+    </figure>
+    <div>
+      <h4 style="margin-top:0">주지표는 쌍으로</h4>
+      <ul>
+        <li><b>놓침</b> — 실제 경보(W 이상) 표본을 평시로 낸 비율. 화면에 아예 안 뜨는 실패만 셉니다.</li>
+        <li><b>오경보/h</b> — 평시 구간 경보를 사건(에피소드, 180초 공백까지 한 건)으로 묶어 관측 시간으로 나눔.</li>
+        <li><b>사건 예고 시간</b> — 사건마다 첫 경보가 T*보다 앞선 분, 그리고 정답 자체의 상한과 함께.</li>
+      </ul>
+      <p class="small sub">에폭 선택도 검증 MAE(평시에 지배됨) 대신 “경보율을 맞췄을 때의 누락”으로 바꿨습니다. MAE로 고르면 누락이 가장 낮은 에폭을 놓쳤습니다.</p>
+    </div>
+  </div>
+
+  <h3>집계에서 잡은 함정 세 가지</h3>
+  <div class="grid3">
+    <div class="mini"><h4>키에 세션이 빠짐</h4><p>조우 ID는 수집 구간 안에서만 고유했습니다. 구간을 빼고 묶었더니 몇 주 떨어진 조우가 한 건으로 합쳐졌습니다(오경보/h 2.61 → 2.54 정정).</p></div>
+    <div class="mini"><h4>시간 분모</h4><p>평가 구간이 2·3·9·10월에 흩어져 있어, 전체 최소~최대 시각을 분모로 쓰면 경보율이 <b>22.7배</b> 낮게 나옵니다. 구간별 관측 시간을 합산(279시간)했습니다.</p></div>
+    <div class="mini"><h4>검증셋 스케일</h4><p>검증셋은 학습 구간 쌍의 15%만 담아 시간당 건수의 절대 스케일이 다릅니다(0.15 vs 1.02/h). 임계 제약을 절대 건수로 걸지 않고 곡선을 정규화했습니다.</p></div>
+  </div>
+
+  <h3>세 임계 경계는 서로 독립이다 → 무릎 규칙</h3>
+  <p>모델은 위험 점수 r 하나를 내고 임계 [W, A, E]로 등급을 자릅니다. 분석해 보니 <b>누락·Warning 오경보는 W 경계만의 함수</b>이고, <b>Alarm 재현·Alarm 오경보는 A 경계만의 함수</b>였습니다.
+  2차원 탐색이 실제로는 1차원 곡선 두 개라는 뜻입니다. 각 곡선을 [0,1]로 정규화해 이상점(누락 0 · 오경보 0)에 가장 가까운 점을 고르는 <b>무릎 규칙</b>으로 사람이 예산을 임의로 정하지 않게 했습니다 → <b>[0.33, 1.79, 2.65]</b>.
+  운용점 이동은 재학습 없이 임계 파일 하나로 합니다(Warning 10건/h 허용 시 누락 11.8%, 4.4건/h면 25.9%).</p>
+</section>
+
+<!-- ============================================================ 06 -->
+<section id="model">
+  <h2><span class="n">06</span>모델 선택 — 60칸을 직접 보는 작은 TCN</h2>
+  <p class="point">같은 학습셋·분할·타깃·임계 규칙·평가 코드로 LightGBM을 다시 만들어 비교했습니다. <b>모든 Warning 예산에서 TCN의 누락이 2.4~4.1%p 낮았습니다.</b></p>
+
+  <figure class="fig">
+    <p class="figt">Warning 오경보 ↔ 누락 곡선 (평가 279시간, W 임계 스윕)</p>
+    <p class="figs">점에 마우스를 올리면 값이 나옵니다. 아래·왼쪽일수록 좋습니다.</p>
+    <div id="sweep"></div>
+    <figcaption>격차는 기동을 미리 읽어야 하는 Warning 구간에 몰려 있고, 현재 기하로 거의 결정되는 Alarm 축은 동률이었습니다(Alarm 오경보 0.95 vs 1.02/h).
+    LightGBM의 상위 피처는 전부 마지막 순간 값(<code>rng_nm_last</code>, <code>dcpa_nm_last</code> …)이고 추세 피처는 11위 — <b>시퀀스를 통계로 압축하면 기동 신호가 흐려진다</b>는 진단과 맞습니다.</figcaption>
+  </figure>
+
+  <div class="grid2">
+    <div class="mini"><h4>구조</h4><p>입력 (60칸 × 18채널) → 1×1 합성곱 64ch → 팽창 합성곱 블록 5개(dilation 1·2·4·8·16, 수용영역이 60칸 전체) → [마지막 스텝 ‖ 전체 평균] + 정적 12 → MLP → r.
+    파라미터 300,737개, RTX 3080 Ti에서 에폭당 37초(bf16).</p></div>
+    <div class="mini"><h4>왜 분류가 아니라 회귀</h4><p>① 등급에 순서가 있어 E를 평시로 내는 것이 A로 내는 것보다 훨씬 나쁜데, 회귀 손실은 오차 크기에 비례해 벌합니다.
+    ② 경보량을 재학습 없이 임계로 조절할 수 있습니다. 입력에서 위경도는 빼서 항만 지형 암기를 막았습니다.</p></div>
+  </div>
+
+  <h3>실측 후 기각한 것</h3>
+  <div class="tw tight">
+    <table>
+      <tr><th>시도</th><th>결과</th><th>판단</th></tr>
+      <tr><td>τ′(분) 직접 회귀</td><td>타깃이 “곧 근접”과 “영영 안 옴”의 이봉분포 → L1 계열 손실의 조건부 중앙값이 한쪽 봉우리로 떨어짐</td><td>등급 회귀로 “안 옴”을 0 하나로 압축</td></tr>
+      <tr><td>등급별 손실 가중 1·4·6·6</td><td>무릎 운용점 누락 11.9%로 좋아 보였으나 순위 기반 누락 0.259 vs 0.260, 같은 오경보에서 같은 누락</td><td>운용점 이동일 뿐 — 기본 모델 + 임계 정책</td></tr>
+      <tr><td>10분 이력 필수</td><td>누락 17.6% (3분부터 표본: 14.8%)</td><td>3분 이력부터 표본 채택 (07절)</td></tr>
+      <tr><td>SV10 위험도 · CV 예측값 피처 (피처셋 C·D)</td><td>옛 라벨이 등속 투영이라 CV 예측 피처는 정답을 입력에 넣는 순환이었음</td><td>라벨 재정의 때 제거, 피처셋 B(항적 + 제원) 확정</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 07 -->
+<section id="diagnose">
+  <h2><span class="n">07</span>재학습 전에 진단 — 긴 실험을 하지 않아도 되는 이유를 먼저 찾는다</h2>
+  <p class="point">“모델을 바꿔 보자” 대신, 문제를 쪼개서 원인이 모델에 있는지부터 확인했습니다. 세 번 모두 결론이 달라졌습니다.</p>
+
+  <h3>① “예고가 정답보다 3.5분 짧다” → 모델 문제가 아니었다</h3>
+  <p>전체 중앙값(모델 8.0분 vs 정답 상한 11.5분)만 보면 모델이 한참 모자라 보입니다. 사건을 <b>어떻게 시작했는지</b>로 나누자 각 범주에서 모델은 상한에 붙어 있었습니다.</p>
+  <figure class="fig"><p class="figt">사건 시작 유형별 예고 시간 (중앙값, 분)</p><div id="lead"></div>
+    <figcaption>“정지 → 이동” 사건은 배가 움직여야 쌍이 생기므로 항적만으로는 더 일찍 알 수 없습니다. 남은 개선 여지는 6해리 진입 사건의 ≥10분 예고 76% → 93%(상한) 구간 하나로 좁혀졌습니다.</figcaption></figure>
+
+  <h3>② “누락 17.6%의 원인” → 표본 규칙이었다</h3>
+  <p>사건 세션의 <b>48%</b>가 정지해 있던 배가 움직이며 시작해 앞선 이력(완충지대)이 없었습니다. 10분 이력을 요구하니 첫 표본이 10분 뒤에야 생겨 <b>라벨 경보 프레임의 40%를 모델이 보지 못했습니다</b>.
+  10분 창의 30%(3분)만 차면 앞을 0으로 채워 표본을 만들도록 바꿨고(present 채널이 마스크 역할), 같은 평가셋에서 누락이 <b>17.6% → 14.8%</b>로 내려갔습니다. 짧은 이력 표본의 누락은 22.4 → 16.7%.</p>
+
+  <h3>③ “가중 학습으로 누락 11.9%” → 착시였다</h3>
+  <p>등급별 손실 가중 모델이 무릎 운용점에서 누락 11.9%를 냈습니다. 그러나 무릎 규칙은 점수 분포의 스케일에 민감해, 점수가 늘어난 모델에서 더 공격적인 점을 고릅니다.
+  <b>같은 오경보 예산</b>과 <b>순위 기반 누락</b>(0.259 vs 0.260)으로 다시 보니 같은 곡선 위의 다른 점이었습니다. 모델 개선으로 보고하지 않았습니다.</p>
+</section>
+
+<!-- ============================================================ 08 -->
+<section id="realtime">
+  <h2><span class="n">08</span>실시간 판정과 관제 화면</h2>
+  <p class="point">판정기는 <b>그 시각까지 받은 메시지만</b> 씁니다. 미래를 보는 곳이 없으므로 기록 재생과 실시간의 결과가 같고, 그래서 화면 검증이 곧 운용 검증이 됩니다.</p>
+
+  <div class="grid2">
+    <div class="mini"><h4>판정기 (<code>stream.py</code>)</h4><p>메시지를 수신 순서대로 넣어 선박 상태를 갱신(범위·속력·위치 점프·늦게 온 메시지 거부) → 3초 틱마다 등속 외삽 → 8해리 페어링 → 쌍별 10초 슬롯 링버퍼(60칸) →
+    6해리 안 · 관제대상 포함 · 이력 30% 이상 쌍만 양방향 추론. 100~200척 기준 틱당 6~14ms.</p></div>
+    <div class="mini"><h4>배치와 대조</h4><p>같은 쌍·같은 시각의 배치 예측과 등급 일치 <b>99.0~99.4%</b>(평가 4구간 전체). 차이는 보간 → 외삽, 수신 경과 기반 공백, 세션 경계 없음, 정지 유예에서 옵니다.
+    4구간 279시간을 병렬로 22분에 재생합니다.</p></div>
+  </div>
+  <div class="key"><span class="k">깜빡임 버그를 상태기계로</span>
+    저속 표적의 속력이 페어링 문턱(1노트) 근처에서 흔들려 경보 쌍이 3초마다 생겼다 사라졌습니다(한 구간 경보 중 끊김 3,466회, 86%가 문턱 깜빡임).
+    출력단 히스테리시스 대신 <b>“최근 180초 안에 1노트를 넘긴 배는 계속 쌍”</b>이라는 판정 단계 규칙으로 바꿔 문턱 깜빡임을 <b>86% → 0%</b>, 끊김을 3,466 → 639회로 줄였습니다. 재학습 없이 성적은 그대로였습니다.</div>
+
+  <figure>
+    <p class="figt">관제 화면 — 운용 모드 (평가 구간의 한 시각 · 선박 162척 · 경보 5쌍)</p>
+    <div class="shot" data-pins='[[34.6,2.6],[8.6,6.6],[36.6,24.6],[83.6,7.2]]'>
+      <img src="__IMG_LIVE__" alt="관제 화면 운용 모드 캡처" loading="lazy">
+    </div>
+    <ol class="pins">
+      <li><span class="num">1</span><span>재생 시각과 <b>실시간 모드</b> — 켜면 그 시각까지 받은 것만 표시하는 운용 화면, 끄면 정답을 겹치는 사후 검토</span></li>
+      <li><span class="num">2</span><span>5분 단위 경보 밀도 띠 — 클릭해 이동</span></li>
+      <li><span class="num">3</span><span>지도 위 경보 쌍(단계별 색) · 관제구역 4섹터</span></li>
+      <li><span class="num">4</span><span>경보 목록 — 단계·지속 시간·관점별 조우유형·DCPA/TCPA·위험 점수. 클릭하면 두 척 집중 보기와 쌍 시계열</span></li>
+    </ol>
+    <figcaption>서버는 표준 라이브러리 <code>http.server</code> + DuckDB 한 파일, 화면은 바닐라 JS 한 파일입니다. 판정 표가 있는 세션을 자동으로 찾아 20분 조각으로 스트리밍합니다.
+    정답이 없는 새 원본도 판정 표만 만들면 운용 화면으로 뜨고, 수신 두절은 배 단위 ⚠와 전역 띠로 표시합니다.
+    공개판 캡처는 시연 모드(<code>#…&amp;demo=1</code>)로 찍어 선박 코드를 S001 같은 별칭으로 바꾸고 날짜를 숨겼습니다. 클릭하면 원본 크기로 봅니다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 09 -->
+<section id="rigor">
+  <h2><span class="n">09</span>검증 · 엔지니어링 디테일</h2>
+  <p class="point">좋은 숫자가 실수로 나오지 않게 막는 장치를 먼저 두고, 모든 임계값에 실측 근거를 붙였습니다.</p>
+  <div class="grid2">
+    <div class="mini"><h4>누설·부풀림 차단</h4><p>평가 4구간은 학습·임계 선택에 미사용. 검증 분할은 <b>선박쌍 해시 85/15</b>(같은 두 배가 평균 6회 조우하므로 시간 분할은 부풀림). <code>verify.py</code>가 시퀀스 창이 기준시각 이후를 포함하지 않는지,
+    정답 규칙을 <b>독립 재구현</b>해 저장 열만으로 등급이 재현되는지 8구간 전수 대조.</p></div>
+    <div class="mini"><h4>정의 고정</h4><p>라벨·학습셋 정의를 <code>spec.json</code> 스냅샷으로 기록하고 각 단계가 읽어 정의가 다르면 대체값 없이 중단 — 옛 정의 산출물이 섞일 수 없습니다.</p></div>
+    <div class="mini"><h4>상대속도 하한 1 m/s의 근거</h4><p>COG 필드가 0.1도 단위 저장이지만 전 행이 10의 배수 → 실효 분해능 1도. ±0.5도 양자화가 만드는 상대속도 오차 ≈ 0.087 m/s, SNR ≥ 10을 요구해 0.87 → 1.0 m/s.
+    임계를 쓸어 보니 DCPA p90 변동폭이 최대인 지점이 이론 전이점과 일치했습니다.</p></div>
+    <div class="mini"><h4>“튀는 좌표”의 96.5%를 살림</h4><p>좌표가 몇 프레임 멈췄다 한 번에 튀는 갱신 지연 때문에 위치 미분 속도 40노트 초과가 26,303행. 마지막 실제 이동 시점 기준 누적 속도가 보고 속력과 맞으면 정상으로 판정해 96.5%를 구제하고 905행만 점프로 처리했습니다.</p></div>
+    <div class="mini"><h4>센티널을 분포로 확정</h4><p><code>dCOG</code> 고유값 361개 중 3591~3599가 0행 → 3600은 측정값이 아니라 “침로 없음” 센티널. 3,914행 중 97.5%를 원형(sin/cos) 보간으로 복원.</p></div>
+    <div class="mini"><h4>평가 236배 가속</h4><p>에피소드 오경보 집계를 O(이벤트 × 행)에서 정렬 기반 O(n log n)으로 바꿔 최대 236배 빨라졌고, 임계 스윕을 대화형으로 돌릴 수 있게 됐습니다.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 10 -->
+<section id="results">
+  <h2><span class="n">10</span>결과 — 평가 4구간 · 279시간 · 591,468 표본</h2>
+  <div class="tw tight">
+    <table>
+      <tr><th>지표</th><th class="r">TCN (채택)</th><th class="r">LightGBM</th><th class="r">CV (장비 방식)</th></tr>
+      <tr><td>누락 (무릎 운용점)</td><td class="r hl">14.8%</td><td class="r">25.0%</td><td class="r">29.0%</td></tr>
+      <tr><td>Alarm 오경보 / h (예산 2.5)</td><td class="r hl">1.02</td><td class="r">0.95</td><td class="r">1.79</td></tr>
+      <tr><td>Warning 오경보 / h</td><td class="r">8.62</td><td class="r">5.49</td><td class="r">9.17</td></tr>
+      <tr><td>사건 예고 중앙 / ≥10분</td><td class="r hl">8.0분 / 41%</td><td class="r">6.5분 / 28%</td><td class="r">6.7분 / 37%</td></tr>
+      <tr><td>CV와 판정이 다른 구간(3.0%) 정확도</td><td class="r hl">39.0%</td><td class="r">33.5%</td><td class="r">0</td></tr>
+      <tr><td>Alarm 이상을 최소 Warning으로 표시</td><td class="r">97.6%</td><td class="r">—</td><td class="r">81.6%</td></tr>
+      <tr><td>관제구역 안 라벨 경보 프레임 누락</td><td class="r hl">0.6~2.0%</td><td class="r">—</td><td class="r">—</td></tr>
+    </table>
+  </div>
+  <p class="small muted">LightGBM과 TCN은 무릎 규칙이 서로 다른 Warning 예산을 골랐으므로 누락 비교는 06절 곡선(같은 예산)이 기준입니다. 관제구역 안 수치는 3초 틱 화면 기준 집계로 정의가 다릅니다.
+  등급별로는 Emergency를 평시로 흘린 비율 0.9%, Alarm 4.1%, Warning 30.2% — 남은 과제는 15분 전 예고 단계입니다.</p>
+</section>
+
+<!-- ============================================================ 11 -->
+<section id="newdata">
+  <h2><span class="n">11</span>새 데이터에서 검증 — 처음 보는 원문, 재학습 없이</h2>
+  <p class="point">모델과 임계를 고정한 채, 학습에 쓴 레이더 트랙이 아니라 <b>처음 보는 부산 AIS 원문</b>(수신기가 받은 NMEA 문장 그대로, 1~2월 두 기간)으로 같은 규칙의 정답을 만들고 채점했습니다.
+  원문 해독과 제원표부터 새로 만들어야 했습니다.</p>
+
+  <div class="tw tight">
+    <table>
+      <tr><th>지표</th><th class="r">부산 합계</th><th class="r">기간 1</th><th class="r">기간 2</th><th class="r">학습 데이터 평가 (10절)</th></tr>
+      <tr><td>누락 — TCN</td><td class="r hl">15.29%</td><td class="r">15.52%</td><td class="r">15.19%</td><td class="r">14.80%</td></tr>
+      <tr><td>누락 — CV (장비 방식)</td><td class="r">29.65%</td><td class="r">29.67%</td><td class="r">29.65%</td><td class="r">29.04%</td></tr>
+      <tr><td>Alarm 오경보 / h</td><td class="r">7.13</td><td class="r">6.88</td><td class="r">7.26</td><td class="r">1.02</td></tr>
+      <tr><td>시간당 경보</td><td class="r">68.7</td><td class="r">64.1</td><td class="r">71.0</td><td class="r">11.5</td></tr>
+      <tr><td>이벤트 정밀도</td><td class="r">0.896</td><td class="r">0.893</td><td class="r">0.898</td><td class="r">0.911</td></tr>
+      <tr><td>사건 예고 중앙 (정답 자체 상한)</td><td class="r">5.8분 (7.0분)</td><td class="r">5.8분 (7.0분)</td><td class="r">5.8분 (7.0분)</td><td class="r">8.0분 (11.5분)</td></tr>
+    </table>
+  </div>
+  <p class="small muted">평가 표본 기간 1 4,301,484개(조우 114,594) · 기간 2 8,293,928개(조우 225,731). 결과 원문은 <code>eval/results/</code>(기간 1·2 = <code>session_16</code>·<code>session_17</code>).</p>
+
+  <div class="grid2">
+    <div class="mini"><h4>누락은 그대로</h4><p>처음 보는 해역·데이터에서도 놓치는 비율이 학습 데이터 평가와 거의 같고, 장비 방식의 절반입니다.</p></div>
+    <div class="mini"><h4>오경보 7배는 교통량</h4><p>시간당 경보 자체가 6배입니다. 경보 가운데 오경보 비율로 보면 10.4%(학습 데이터 평가 8.9%)입니다.</p></div>
+    <div class="mini"><h4>예고가 짧은 것은 정답 자체</h4><p>조우가 늦게 잡혀 정답 자체의 예고(사건까지 남은 시간)가 7.0분으로 학습 데이터(11.5분)보다 짧습니다. 같은 사건에서 장비 방식의 예고 중앙은 5.0분입니다.</p></div>
+    <div class="mini"><h4>평가 밖 사건 45%</h4><p>평가에 든 사건 34,102건은 정답 사건 62,388건의 55%입니다. 제원(길이)이 없는 배가 낀 쌍이 표본에서 빠지는데(사건의 40.9%), 그 95%는 A급 단말인데 5형 치수를 0으로 보내는 항만 작업선(선종 없음·유조·도선·예선·어선)입니다. 나머지는 이력 부족입니다. 학습 데이터 평가에서 빠지는 비율은 합쳐 10%였습니다.</p></div>
+  </div>
+  <div class="note"><span class="k">정직하게</span>
+    평가 밖 사건은 모델 성적에 들어가지 않지만, 현장에서는 그 쌍에 모델 경보가 아예 뜨지 않습니다. 그래서 채점에서 “판정할 수 있었던 쌍의 성적”과 “제원이 없어 판정조차 못 한 사건”을 따로 세고,
+    현재 거리·DCPA·TCPA 기준의 안전망 규칙을 다음 과제로 두었습니다(14절).</div>
+
+  <h3>원문에서 시작하기</h3>
+  <ol class="tl">
+    <li><span class="d">10-19</span>첫 평가 — 직접 짠 AIS 해독기와 매핑 테이블 제원으로 누락 15.9%</li>
+    <li class="hot"><span class="d">10-22</span>출발점을 <b>pyais 해독으로 교체</b>. 직접 짠 해독기와 하루치를 줄 단위로 대조해(위치 99.999% 이상 같음) 다른 점 세 가지(문자 필드에 남는 채움 문자, 규격 밖 선종 코드를 0으로, 잘린 페이로드를 0으로 채워 해독)를 문서에 적고, 필드가 실제로 있었는지(<code>n_bits</code>)로 거름</li>
+    <li><span class="d">10-23</span>평가를 학습 저장소에서 떼어 냄. 제원은 매핑 테이블 같은 외부 데이터 없이 원문의 AIS 정보(5·24·19형)만 쓰기로 함</li>
+    <li><span class="d">10-26</span>AIS 전용 제원표부터 정답 → 평가 표본 → 예측 → 채점을 다시 해 위 결과</li>
+  </ol>
+</section>
+
+<!-- ============================================================ 12 -->
+<section id="serving">
+  <h2><span class="n">12</span>운영 구조로 — Kafka 해독·판정 서비스</h2>
+  <p class="point">판정기를 파일도 Kafka도 모르는 부분(메시지를 넣는 <code>push</code>, 3초마다 판정하는 <code>tick</code>)으로 떼어 내 <b>평가(파일)와 운영(Kafka)이 같은 판정기를 쓰게</b> 했습니다.
+  한 단계 옮길 때마다 “원문 파일로 돌린 판정과 행 단위로 같은가”를 통과 기준으로 삼았습니다.</p>
+
+  <div class="lane"><div class="h">서비스 흐름 — 토픽 셋, 서비스 둘</div>
+    <div class="flow k5">
+      <div class="st"><h4>ais.raw</h4><p>수신 원문 그대로. 시험에서는 재생 Producer 가 원래 수신 간격대로 넣음</p></div><div class="ar">→</div>
+      <div class="st"><h4>해독 서비스</h4><p>해독기 + 제원 누적기. 상태 파일로 재시작 복구, 중복 없이 이어 감</p></div><div class="ar">→</div>
+      <div class="st"><h4>ais.position</h4><p>정제 행 — 위치 + 그 시점까지 받은 제원</p></div><div class="ar">→</div>
+      <div class="st"><h4>판정 서비스</h4><p>틱 구동기 → 판정기. 메시지 시각으로 틱을 돌림(벽시계를 보지 않음)</p></div><div class="ar">→</div>
+      <div class="st"><h4>ais.alert</h4><p>3초마다 그 틱의 경보 목록 한 건</p></div>
+    </div>
+  </div>
+
+  <h3>옮길 때마다 대조한 것</h3>
+  <div class="tw tight nw">
+    <table>
+      <tr><th>단계</th><th>무엇과 대조</th><th>결과</th></tr>
+      <tr><td>판정기 분리</td><td>학습 쪽 실시간 판정기(<code>vts.stream</code>)와 같은 1시간</td><td>162,389행, 판정 열 12개 <b>다른 행 0</b> — 모델 점수의 소수점 끝자리까지 같음. 틱당 11ms</td></tr>
+      <tr><td>해독기</td><td>옛 방식 세션 파일과 하루치 위치 메시지 (두 기간 하루씩)</td><td>한쪽에만 있는 행 0 · 값 다른 행 0. 초당 약 6.3만 문장</td></tr>
+      <tr><td>원문 길</td><td>같은 1시간을 원문 → 해독기 → 판정기 vs 세션 파일 → 판정기</td><td>193만 · 338만 행, 판정 열 12개 다른 행 0</td></tr>
+      <tr><td>해독 서비스</td><td>하루 전체를 Kafka 로 — 중간에 강제 종료하고 다시 켬 (두 기간 하루씩)</td><td>정제 행 1,583,855 · 1,570,437 = 파일 해독과 같음, 중복 0, 검사 10개 통과</td></tr>
+      <tr><td>판정 서비스</td><td>같은 창의 원문 파일 판정 (밤 1시간 · 낮 3시간)</td><td>판정 열 12개 다른 행 0, 경보 토픽 검사 5개 통과</td></tr>
+      <tr><td>실시간 제원</td><td>하루 전체, 그 시점까지 받은 제원 vs 기간 끝 제원표</td><td>판정이 줄어든 쌍·틱(−1.8~4.5%)은 <b>모두</b> 그때 아직 몰랐던 제원 때문, 실시간만 판정한 행 0</td></tr>
+    </table>
+  </div>
+  <p class="small muted">틱당 32ms(밤, 실행 둘 동시) · 204ms(낮, 셋이 GPU 를 나눠 씀)로 3초 예산 안입니다. 경보 메시지는 하루 내내 낮 크기라 쳐도 약 160MB 입니다.</p>
+  <div class="note"><span class="k">정직하게</span>
+    실시간 제원 대조에서, 그 틱에 알던 제원이 기간 끝 제원표와 같은 행 가운데 <b>점수만 다른 행</b>이 814·757행(최대 1.6e-2, 등급은 같음) 남았습니다.
+    반정밀도를 끈 시험에서도 남아 원인을 확정하지 못했고, 틱마다 판정하는 쌍 수에 따라 GPU 계산 순서가 달라지는 것으로 보고 있습니다.</div>
+
+  <h3>재시작 — 죽었다 켜져도 같은 판정</h3>
+  <p>판정 서비스는 다시 켜지면 최근 20분의 정제 행을 다시 넣어 쌍별 이력을 복원하고, 경보 토픽의 마지막 틱 다음부터 이어 냅니다. 낮 3시간을 끊김 없이 한 번(기준), 두 번 강제 종료하며 한 번 돌려 대조했습니다.</p>
+  <div class="tw tight">
+    <table>
+      <tr><th>실행</th><th>낸 틱</th><th>이어 감</th></tr>
+      <tr><td>1차</td><td>09:00:00 ~ 10:14:57 (1,500), 강제 종료</td><td>—</td></tr>
+      <tr><td>2차</td><td>10:15:00 ~ 11:04:57 (1,000), 강제 종료</td><td>09:54:57 부터 다시 넣어 복원</td></tr>
+      <tr><td>3차</td><td>11:05:00 ~ 11:59:57 (1,100), 정상 종료</td><td>10:44:57 부터 다시 넣어 복원</td></tr>
+    </table>
+  </div>
+  <p>경보 토픽 3,600건은 틱 빠짐 0 · 두 번 0 · 순서 뒤바뀜 0. 세 조각을 이어 붙인 판정 표 11,270,255행은 기준과 등급·점수 등 11개 열 <b>다른 행 0</b>입니다.
+  육지 가로지름 플래그만 5,840행 달랐고, 대부분(141 + 5,416행)이 재시작 직후이거나 기준 표에서 그 쌍의 플래그가 바뀐 틱의 12초 안이었습니다 — 플래그를 다시 재는 틱이 어긋난 것으로, 한계로 남겼습니다.</p>
+
+  <div class="grid3">
+    <div class="mini"><h4>다시 넣은 첫 행이 튄 위치</h4><p>처음엔 15분을 다시 넣었더니 재시작 뒤 12초 안에서 점수 110·112행, 이력 비율 100행이 달랐습니다(등급은 같음). 다시 넣은 첫 행이 튄 위치라 그 뒤 300초 동안 정상 위치를 점프로 걸렀고, 이 300초가 이력 10분의 맨 앞에 걸쳤습니다. 20분으로 늘려 다른 행 0.</p></div>
+    <div class="mini"><h4>다시 처리한 행의 중복</h4><p>해독 서비스가 저장 지점부터 다시 처리할 때 처음엔 이미 내보낸 1,819행을 다시 냈습니다(내용은 같음). 중복 행은 판정 서비스에 ‘늦은 메시지’로 섞이므로, 원문 헤더로 이미 내보낸 위치를 찾아 건너뛰게 바꿔 중복 0.</p></div>
+    <div class="mini"><h4>검사기도 검사</h4><p>경보 토픽 검사기가 틀린 것을 잡는지, 판정 표의 두 행(평시 → Warning, 경보 점수 +0.01)을 일부러 바꿔 확인했습니다 — 두 틱 모두 실패로 잡았습니다.</p></div>
+  </div>
+
+  <div class="key"><span class="k">함정 — 과거 데이터를 넣으면 바로 지워짐</span>
+    Kafka 의 보관 기간(<code>retention.ms</code>, 기본 7일)은 브로커에 들어온 시각이 아니라 <b>메시지에 적힌 timestamp</b>로 계산합니다. 재생기는 원래 수신 시각(몇 달 전)을 넣으므로
+    브로커가 “이미 7일 지났다”며 넣자마자 지웠습니다(소비자가 0건으로 끝나는 증상). 재생 토픽은 시간 기준 삭제를 끄고 용량 상한(10GB)만 둡니다. 실제 실시간 수신이라면 timestamp 가 지금 시각이라 기본값으로 됩니다.</div>
+
+  <h3>지금 구성 vs 실무 구성</h3>
+  <div class="tw tight vs">
+    <table>
+      <tr><th></th><th>지금 (학습·시험용)</th><th>실무 운영</th></tr>
+      <tr><td>브로커</td><td>1대, 복제 1</td><td>3대 이상, 복제 3 (한 대가 죽어도 유지)</td></tr>
+      <tr><td>토픽</td><td>CLI 로 손으로 생성</td><td>생성 스크립트·설정 파일로 관리 (누가 만들어도 같게)</td></tr>
+      <tr><td>데이터 원천</td><td>재생 Producer</td><td>기관 Kafka 또는 실제 수신기</td></tr>
+      <tr><td>Producer 설정</td><td><code>acks=all</code> + 멱등성</td><td>같음</td></tr>
+      <tr><td>Consumer</td><td>수동 커밋, 그룹</td><td>같음 + LAG 상시 모니터링</td></tr>
+      <tr><td>판정 로직</td><td>판정기 하나를 평가와 운영이 같이 씀</td><td>같음 — 평가와 운영의 코드가 갈라지지 않게</td></tr>
+      <tr><td>경보 출력</td><td>틱마다 지금 경보 목록 한 건</td><td>경보 사건(발생·상승·해제) + 지금 목록, 운영자 확인, 수신 끊김 경보</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 13 -->
+<section id="lessons">
+  <h2><span class="n">13</span>배운 것</h2>
+  <div class="lesson"><div class="n2">1</div><div><h4>정답을 먼저 의심한다</h4><p>모델·피처·손실 실험이 모두 같은 자리에서 막히면 문제는 모델 밖에 있을 가능성이 큽니다. 정답을 사례 단위로 눈으로 보는 도구를 만든 것이 가장 큰 개선을 낳았습니다.</p></div></div>
+  <div class="lesson"><div class="n2">2</div><div><h4>지표가 결론을 뒤집는다</h4><p>불균형 문제에서 정확도·F1·MAE는 모델 순위를 바꿉니다. 운용에서 실제로 비용이 드는 것(놓침, 시간당 오경보, 예고 시간)을 쌍으로 재야 합니다.</p></div></div>
+  <div class="lesson"><div class="n2">3</div><div><h4>운용점과 모델을 구분한다</h4><p>같은 곡선 위에서 점만 옮긴 것을 개선으로 착각하기 쉽습니다. 같은 예산 · 순위 기반 지표로 비교하고, 경보량은 모델이 아니라 정책(임계)으로 다룹니다.</p></div></div>
+  <div class="lesson"><div class="n2">4</div><div><h4>긴 실험 전에 짧은 진단</h4><p>“예고가 짧다”는 3.5분의 차이는 사건을 시작 유형으로 쪼개는 몇 분짜리 분석으로 모델 문제가 아님이 드러났습니다. 재학습은 진단이 필요성을 증명한 뒤에 합니다.</p></div></div>
+  <div class="lesson"><div class="n2">5</div><div><h4>새 환경으로 옮길 때는 같은 자로 다시 잰다</h4><p>새 데이터에서는 달라진 숫자를 교통량·정답 자체·평가 밖 사건으로 쪼개 본 뒤에야 모델 문제가 아니라고 말했습니다. 해독기를 바꾸고, 파일에서 Kafka 로 옮기고, 재시작을 넣을 때마다 원래 판정과 행 단위로 대조해 “다른 행 0”을 통과 기준으로 삼았고, 그래서 중복 1,819행이나 재시작 직후의 튄 위치 같은 문제가 성적에 섞이기 전에 드러났습니다.</p></div></div>
+</section>
+
+<!-- ============================================================ 14 -->
+<section id="next">
+  <h2><span class="n">14</span>한계와 다음</h2>
+  <ul>
+    <li><b>운용 검증</b> — Warning 오경보 8.6건/h의 현장 수용성, Alarm 경계 5분의 관제 절차상 근거는 관제사 협의가 필요합니다(곡선으로 즉시 조절 가능).</li>
+    <li><b>데이터</b> — 9~10월 구간 선박의 22~36%가 제원 없음 → 그 쌍은 판정하지 않음. 정박·정지 표적과의 근접은 라벨에 없음.</li>
+    <li><b>판정기</b> — 60초 수신 공백으로 배가 빠지는 문제(한 구간 경보 끊김의 73%)는 유예 규칙으로 풀 수 있으나 보류하고 화면 표시로 대신했습니다.</li>
+    <li><b>모델</b> — 6해리 진입 사건의 ≥10분 예고 76% vs 상한 93%. 다음 진단 대상입니다.</li>
+    <li><b>새 데이터 · 운영</b> — 부산 원문에서는 제원 없는 배가 낀 사건(사건의 40.9%)에 모델이 경보를 낼 수 없습니다. 판정기는 그대로 두고 그 둘레에 안전망 규칙(현재 거리·DCPA·TCPA), 경보 관리(발생·상승·해제·운영자 확인), 수신 끊김 감시를 두는 것이 다음입니다. 재시작 뒤 육지 플래그를 다시 재는 틱이 어긋나는 문제와 실시간 제원의 점수 차이(최대 1.6e-2)의 원인도 남아 있습니다.</li>
+  </ul>
+</section>
+
+<footer class="end">
+  부산항 VTS 충돌위험 조기경보 — 케이스 스터디 · 결과 기준 2026-08-31(01~10절) · 10-26~27(11~12절)<br>
+  재직 중 1인 수행한 업무 프로젝트 · 데이터와 모델 가중치는 기관 소유라 공개본에서 제외 · 개발에 AI 코딩 도구 Claude Code 활용<br>
+  모든 수치는 저장소의 실측 산출물(<code>docs/</code> · <code>train/reports/</code> · <code>eval/results/</code> · <code>serving/README.md</code>)에서 옮겼습니다.
+  화면 캡처는 실행 중인 평가 콘솔을 시연 모드(선박 이름은 별칭, 날짜 숨김)로 찍었습니다. 지도 © Esri, OpenStreetMap contributors · 해안선 © 해양수산부 국립해양조사원.
+</footer>
+</main>
+</div>
+<a class="top" href="#top" aria-label="맨 위로">↑</a>
+
+<script>
+/*__COMMON_JS__*/
+</script>
+<script>
+(function () {
+  const CASE = __CASE_JSON__;
+  const SWEEP = __SWEEP_JSON__;
+  VTS.initPage();
+  VTS.renderCase(document.getElementById("case1"), CASE, { start: -15, caption: "case1cap", cvName: "CV", modelName: "TCN" });
+  VTS.renderCompare(document.getElementById("trap"), [
+    { label: "정확도", hint: "평시 94%가 지배", vals: [97.01, 96.96], unit: "%", max: 100, fmt: (v) => v.toFixed(2) },
+    { label: "놓침", hint: "낮을수록 좋음", vals: [14.8, 29.0], unit: "%", max: 32, fmt: (v) => v.toFixed(1) },
+  ], { names: ["TCN", "CV (장비 방식)"], valw: 64 });
+  VTS.renderSweep(document.getElementById("sweep"), SWEEP, {
+    series: [
+      { name: "TCN (채택)", pts: SWEEP.tcn, col: "var(--accent)", label: { x: 10.5, dy: 20, anchor: "middle" } },
+      { name: "LightGBM", pts: SWEEP.lgbm, col: "var(--lgbm)", label: { x: 3.6, dy: -12, anchor: "start", dx: 6 } },
+    ],
+    opLabel: "TCN 운용점", opLabelPos: "below-left",
+    cvLabel: "CV · 장비 방식", missWord: "누락",
+    extraOps: [{ p: SWEEP.op_lgbm, label: "LightGBM 무릎점" }],
+  });
+  VTS.renderGroups(document.getElementById("lead"), [
+    { label: "정지 → 이동", hint: "사건의 46%", vals: [5.8, 5.2] },
+    { label: "6해리 밖에서 진입", hint: "사건의 41%", vals: [14.5, 13.2] },
+    { label: "세션 끊김 후 재개", hint: "사건의 8%", vals: [5.2, 4.9] },
+  ], { series: [{ name: "정답 자체 상한", col: "var(--cv)" }, { name: "TCN", col: "var(--accent)" }], max: 16, unit: "분", dec: 1, bold: 1 });
+})();
+</script>
+</body>
+</html>

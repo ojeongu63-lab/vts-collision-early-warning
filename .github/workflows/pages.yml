@@ -1,0 +1,35 @@
+name: pages
+
+# 케이스 스터디(case-study/index.html)를 GitHub Pages 로 띄운다.
+# 저장소가 공개이고, 설정 → Pages 의 원천이 "GitHub Actions" 일 때 동작한다.
+on:
+  push:
+    branches: [main]
+    paths: ["case-study/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 비공개 동안에는 Pages 를 쓸 수 없으므로 건너뛴다
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: case-study
+      - id: deployment
+        uses: actions/deploy-pages@v4
